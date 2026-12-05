@@ -1,5 +1,9 @@
 {
   "name": "@auto-mas/auto-mas-plugin-adapter-maafw",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-maafw.git"
+  },
   "version": "0.2.4",
   "license": "AGPL-3.0-only",
   "type": "module",
