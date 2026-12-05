@@ -1,3 +1,4 @@
+import type { PluginFiles } from '@auto-mas/plugin-sdk/server/files'
 import { isAbsolute } from 'node:path'
 import { stat } from 'node:fs/promises'
 import { optionalText, textList, type AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
@@ -74,20 +75,22 @@ export function maaRunInput(config: Input, plannedTasks?: unknown): MaaRunInput 
   }
 }
 
-const runMaaProject: Adapter = async (script, config) => {
-  const { runMaaSelected } = await import('./maa/native-runtime.ts')
-  const input = applyMaaAccountSettings(maaRunInput(script), script.accountConfig as Input ?? {})
-  await runMaaSelected(input, config)
-}
+export function createMaaAdapter(files: PluginFiles): AdapterSpec {
+  const runMaaProject: Adapter = async (script, config) => {
+    const { runMaaSelected } = await import('./maa/native-runtime.ts')
+    const input = applyMaaAccountSettings(maaRunInput(script), script.accountConfig as Input ?? {})
+    await runMaaSelected(input, config, files)
+  }
 
-export const runtimeAdapters: AdapterSpec[] = [{
-  id: 'maafw', title: 'MaaFramework', description: '通过官方 Node SDK 运行 ProjectInterface V2 项目。', group: '通用',
-  scriptFields: maaFields, accountFields: maaAccountFields('maafw'), usesPlan: true, prepare: prepareMaa, run: runMaaProject,
-  hostedScriptFields: ['projectPath', 'controller', 'resource', 'preset'],
-  async validateAccount(script, account) {
-    if (!Object.keys(account).length) return
-    const input = applyMaaAccountSettings(maaRunInput(script), account)
-    const { loadProject, planRun } = await import('./maa/project.ts')
-    planRun(await loadProject(input.projectPath), input)
-  },
-}]
+  return {
+    id: 'maafw', title: 'MaaFramework', description: '通过官方 Node SDK 运行 ProjectInterface V2 项目。', group: '通用',
+    scriptFields: maaFields, accountFields: maaAccountFields('maafw'), usesPlan: true, prepare: prepareMaa, run: runMaaProject,
+    hostedScriptFields: ['projectPath', 'controller', 'resource', 'preset'],
+    async validateAccount(script, account) {
+      if (!Object.keys(account).length) return
+      const input = applyMaaAccountSettings(maaRunInput(script), account)
+      const { loadProject, planRun } = await import('./maa/project.ts')
+      planRun(await loadProject(input.projectPath), input)
+    },
+  }
+}
