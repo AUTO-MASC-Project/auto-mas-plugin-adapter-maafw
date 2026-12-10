@@ -3,6 +3,7 @@ import { dirname, join, resolve } from 'node:path';
 import { getNodeValue, parseTree, printParseErrorCode } from 'jsonc-parser';
 import type { ParseError } from 'jsonc-parser';
 import { managedRevisionPath, readManagedProject, withinProject } from './managed-project-path.ts';
+import type { MaaTaskQueueItem } from './task-queue.ts';
 
 export type MaaOptionValue = string | boolean | string[] | Record<string, string>;
 
@@ -12,6 +13,7 @@ export type MaaRunInput = {
   resource?: string;
   preset?: string;
   tasks?: string[];
+  taskQueue?: MaaTaskQueueItem[];
   options?: Record<string, MaaOptionValue>;
   requiredOptions?: string[];
   adbPath?: string;
@@ -284,6 +286,8 @@ export async function inspectProject(path: string, options?: ReadOptions) {
     tasks: project.tasks.map((item) => ({
       name: item.name, label: label(item), entry: item.entry, defaultCheck: item.default_check === true,
       controllers: item.controller, resources: item.resource, options: item.option,
+      repeatCount: item.repeatable === true && typeof item.repeat_count === 'number' && Number.isInteger(item.repeat_count)
+        ? Math.min(99, Math.max(1, item.repeat_count)) : 1,
     })),
     presets: project.presets.map((item) => ({
       name: item.name, label: label(item), controllers: item.controller, resources: item.resource,
@@ -463,14 +467,17 @@ export function planRun(project: Project, input: MaaRunInput) {
     if (!project.options.has(key)) throw new Error(`ProjectInterface has unknown option "${key}".`);
   }
   const unapplied = new Set(input.requiredOptions);
-  for (const key of unapplied) {
-    const option = project.options.get(key);
-    const value = object(overrides.get(key));
-    if (option?.type === 'input' && value && namedObjects(option.inputs, `option ${key}.inputs`)
-      .some(field => field.password === true && Object.hasOwn(value, field.name))) {
-      throw new Error('当前版本无法安全保存 MaaFramework 密码选项');
+  function checkPasswordOptions(keys: Iterable<string>, values: ReadonlyMap<string, unknown>) {
+    for (const key of keys) {
+      const option = project.options.get(key);
+      const value = object(values.get(key));
+      if (option?.type === 'input' && value && namedObjects(option.inputs, `option ${key}.inputs`)
+        .some(field => field.password === true && Object.hasOwn(value, field.name))) {
+        throw new Error('当前版本无法安全保存 MaaFramework 密码选项');
+      }
     }
   }
+  checkPasswordOptions(unapplied, overrides);
   const controller = input.controller === undefined
     ? project.controllers.find((item) => supportsController(item.type))
     : project.controllers.find((item) => item.name === input.controller);
@@ -496,7 +503,8 @@ export function planRun(project: Project, input: MaaRunInput) {
   });
   const names = input.tasks ?? presetTasks?.map(task => task.name)
     ?? project.tasks.filter(task => task.default_check === true && matches(task, selection)).map(task => task.name);
-  if (names.length === 0) throw new Error('No tasks are selected. Choose at least one ProjectInterface task.');
+  const queue: MaaTaskQueueItem[] = input.taskQueue ?? names.map(name => ({ name }));
+  if (queue.length === 0) throw new Error('No tasks are selected. Choose at least one ProjectInterface task.');
   const presetOptions = new Map<string, (JsonObject | undefined)[]>();
   for (const task of presetTasks ?? []) {
     const entries = presetOptions.get(task.name) ?? [];
@@ -511,12 +519,19 @@ export function planRun(project: Project, input: MaaRunInput) {
   }
   const sharedKeys = [...project.globalOptions, ...resource.option ?? [], ...controller.option ?? []];
   const sharedOptions = resolveApplied(sharedKeys, overrides).override;
-  const tasks = names.map((name) => {
+  const tasks = queue.map((instance) => {
+    const { name } = instance;
     const task = tasksByName.get(name);
     if (!task) throw new Error(`Unknown ProjectInterface task "${name}".`);
     if (!matches(task, selection)) throw new Error(`Task "${name}" cannot run with controller "${controller.name}" and resource "${resource.name}".`);
-    const taskOptions = resolveApplied(task.option ?? [], withPreset(presetOptions.get(name)?.shift())).override;
-    return { name: task.name, entry: task.entry, override: merge(merge(pipeline(task.pipeline_override, `task ${name}`), sharedOptions), taskOptions) };
+    const defaults = withPreset(presetOptions.get(name)?.shift());
+    const values = instance.options ? new Map(Object.entries(merge(Object.fromEntries(defaults), instance.options))) : defaults;
+    checkPasswordOptions(Object.keys(instance.options ?? {}), values);
+    const taskOptions = resolveApplied(task.option ?? [], values);
+    const invalid = Object.keys(instance.options ?? {}).filter(key => !Object.hasOwn(taskOptions.selected, key));
+    if (invalid.length) throw new Error(`任务「${name}」的选项不适用于当前任务：${invalid.join('、')}`);
+    return { name: task.name, entry: task.entry, override: merge(merge(pipeline(task.pipeline_override, `task ${name}`), sharedOptions), taskOptions.override),
+      ...(input.taskQueue && { instance }) };
   });
   const presetPretasks = preset?.pretask && new Map(preset.pretask.map(item => [item.name, item]));
   const pretasks = project.pretasks.filter(item => matches(item, selection)

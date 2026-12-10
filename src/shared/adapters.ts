@@ -7,6 +7,7 @@ import { applyMaaAccountSettings, maaAccountFields } from './maa/account-setting
 import type { Adapter } from '@auto-mas/plugin-sdk/server/execution'
 import type { Field, Input } from '@auto-mas/plugin-sdk/server/ui'
 import type { MaaRunInput } from './maa/project.ts'
+import { activeMaaTaskQueue, maaTaskQueueField, readMaaTaskQueue } from './maa/task-queue.ts'
 
 export const maaFields: Field[] = [
   { key: 'projectPath', label: '项目目录', kind: 'hostpath', directory: true, required: true, hint: '包含 interface.json 的 ProjectInterface V2 项目。' },
@@ -14,6 +15,7 @@ export const maaFields: Field[] = [
   { key: 'resource', label: '资源', kind: 'select', source: 'maafw.resources', sourceBy: 'projectPath', sourceInputs: ['controller'], hint: '留空时使用控制器的首个可用资源。' },
   { key: 'preset', label: '项目预设', kind: 'select', source: 'maafw.presets', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'], hint: '使用上游预设的任务顺序和任务选项。下方可自选任务队列。' },
   { key: 'tasks', label: '任务队列', kind: 'multiselect', source: 'maafw.tasks', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'], hint: '留空时执行所选预设的任务，或项目默认勾选的任务。' },
+  maaTaskQueueField('maafw'),
   { key: 'address', label: 'ADB 设备地址' },
   { key: 'adbPath', label: 'ADB 可执行文件', kind: 'hostpath' },
   { key: 'windowHandle', label: 'Win32 窗口句柄', kind: 'number' },
@@ -25,7 +27,8 @@ export const maaFields: Field[] = [
 ]
 
 export function maaFieldsFor(adapter: string) {
-  return maaFields.map(field => field.source ? { ...field, source: field.source.replace(/^maafw\./u, `${adapter}.`) } : field)
+  return maaFields.map(field => field.key === 'taskQueue' ? maaTaskQueueField(adapter)
+    : field.source ? { ...field, source: field.source.replace(/^maafw\./u, `${adapter}.`) } : field)
 }
 
 export async function prepareMaa(input: Input) {
@@ -34,6 +37,7 @@ export async function prepareMaa(input: Input) {
   const resource = optionalText(input.resource) || undefined
   const preset = optionalText(input.preset) || undefined
   const tasks = textList(input.tasks)
+  const taskQueue = readMaaTaskQueue(input.taskQueue)
   const raw = input.projectOptions
   const agentPython = optionalText(input.agentPython) || undefined
   const agentNodeRoot = optionalText(input.agentNodeRoot) || undefined
@@ -55,18 +59,19 @@ export async function prepareMaa(input: Input) {
       if (option.inputs.some(input => input.password && Object.hasOwn(values, input.name))) throw new Error('当前版本无法安全保存 MaaFramework 密码选项')
     }
   }
-  if (preset || tasks.length || schema.tasks.some(task => task.defaultCheck) || projectOptions) {
-    planRun(await loadProject(projectPath), { projectPath, controller, resource, preset, tasks: tasks.length ? tasks : undefined, options: projectOptions })
+  if (preset || taskQueue || tasks.length || schema.tasks.some(task => task.defaultCheck) || projectOptions) {
+    planRun(await loadProject(projectPath), { projectPath, controller, resource, preset, taskQueue, tasks: tasks.length ? tasks : undefined, options: projectOptions })
   }
-  return { projectPath, controller, resource, preset, tasks, projectOptions, agentPython, agentNodeRoot, nativePython, nativeLibraries, address: optionalText(input.address) || undefined,
+  return { projectPath, controller, resource, preset, tasks, taskQueue: taskQueue && JSON.stringify(taskQueue), projectOptions, agentPython, agentNodeRoot, nativePython, nativeLibraries, address: optionalText(input.address) || undefined,
     adbPath: optionalText(input.adbPath) || undefined, windowHandle: input.windowHandle ? Number(input.windowHandle) : undefined }
 }
 
 export function maaRunInput(config: Input, plannedTasks?: unknown): MaaRunInput {
   const tasks = textList(plannedTasks ?? config.tasks)
+  const taskQueue = readMaaTaskQueue(config.taskQueue)
   return {
     projectPath: optionalText(config.projectPath), controller: optionalText(config.controller) || undefined,
-    resource: optionalText(config.resource) || undefined, preset: optionalText(config.preset) || undefined, tasks: tasks.length ? tasks : undefined,
+    resource: optionalText(config.resource) || undefined, preset: optionalText(config.preset) || undefined, tasks: tasks.length ? tasks : undefined, taskQueue,
     adbPath: optionalText(config.adbPath) || undefined, address: optionalText(config.address) || undefined,
     adbServerPort: typeof config.adbServerPort === 'number' ? config.adbServerPort : undefined, agentPython: optionalText(config.agentPython) || undefined,
     agentNodeRoot: optionalText(config.agentNodeRoot) || undefined,
@@ -79,7 +84,7 @@ export function createMaaAdapter(files: PluginFiles): AdapterSpec {
   const runMaaProject: Adapter = async (script, config) => {
     const { runMaaSelected } = await import('./maa/native-runtime.ts')
     const input = applyMaaAccountSettings(maaRunInput(script), script.accountConfig as Input ?? {})
-    await runMaaSelected(input, config, files)
+    await runMaaSelected(activeMaaTaskQueue(input), config, files)
   }
 
   return {

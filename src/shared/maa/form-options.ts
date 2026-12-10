@@ -1,4 +1,5 @@
 import type { Context } from 'cordis'
+import { fileURLToPath } from 'node:url'
 import { text, ui } from '@auto-mas/plugin-sdk/server/features'
 import type { SchemaNode } from '@auto-mas/plugin-sdk/server/schema'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
@@ -29,6 +30,26 @@ export async function maaChoices(input: Input, kind: ChoiceKind, allowWin32Only 
 
 const safeKey = (name: string) => !['__proto__', 'constructor', 'prototype'].includes(name)
 
+function applicable(item: { controllers?: string[]; resources?: string[] }, controller: string, resource: string) {
+  return (!item.controllers || item.controllers.includes(controller)) && (!item.resources || item.resources.includes(resource))
+}
+
+export async function maaTaskCatalog(input: Input, allowWin32Only: boolean, supportsTask?: (entry: string) => boolean) {
+  const project = await inspectProject(text(input, 'projectPath', '项目目录'))
+  const { controller, resource } = selected(project, input, allowWin32Only)
+  if (!controller || !resource) return { tasks: [], options: [], presets: [] }
+  const allowed = (item: { controllers?: string[]; resources?: string[] }) => applicable(item, controller.name, resource.name)
+  return {
+    tasks: project.tasks.filter(item => allowed(item) && (!supportsTask || supportsTask(item.entry)))
+      .map(({ name, label, defaultCheck, repeatCount, options }) => ({ name, label, defaultCheck, repeatCount, options })),
+    options: project.options.filter(item => allowed(item) && safeKey(item.name)).map(item => ({
+      ...item, inputs: item.inputs.filter(field => !field.password && safeKey(field.name)),
+    })),
+    presets: project.presets.filter(allowed),
+    preset: input.preset,
+  }
+}
+
 export async function maaOptionSchema(input: Input, allowWin32Only = false): Promise<SchemaNode> {
   const project = await inspectProject(text(input, 'projectPath', '项目目录'))
   const { controller, resource } = selected(project, input, allowWin32Only)
@@ -53,10 +74,18 @@ export async function maaOptionSchema(input: Input, allowWin32Only = false): Pro
 export function registerMaaChoices(ctx: Context, id: string, supportsAccountTask?: (entry: string) => boolean) {
   const kinds: ChoiceKind[] = ['controllers', 'resources', 'tasks', 'presets']
   ctx.inject(['mas.ui'], scope => {
-    ui(scope).scope(scope, undefined, {
+    const registry = ui(scope)
+    registry.client(scope, `builtin:field.${id}-task-queue`, {
+      root: fileURLToPath(new URL('../../client/', import.meta.url)), entry: 'task-queue.js',
+      access: { capability: 'workspace.manage' },
+    })
+    registry.scope(scope, undefined, {
       ...Object.fromEntries(kinds.map(kind => [`${id}.${kind}`, (input: Input) => maaChoices(input, kind, id === 'mss')])),
       [`${id}.options`]: input => maaOptionSchema(input, id === 'mss'),
     })
+    registry.scope(scope, undefined, {
+      [`${id}.task-queue.catalog`]: input => maaTaskCatalog(input, id === 'mss', supportsAccountTask),
+    }, {}, { capability: 'workspace.manage' })
   })
   ctx.inject(['mas.ui', 'mas.scripts'], scope => {
     const scripts = scope.get('mas.scripts') as ScriptManager
@@ -68,6 +97,7 @@ export function registerMaaChoices(ctx: Context, id: string, supportsAccountTask
         ...saved,
         controller: typeof input.controller === 'string' && input.controller ? input.controller : saved.controller,
         resource: typeof input.resource === 'string' && input.resource ? input.resource : saved.resource,
+        preset: typeof input.preset === 'string' && input.preset ? input.preset : saved.preset,
       }
     }
     ui(scope).scope(scope, undefined, {
@@ -75,6 +105,9 @@ export function registerMaaChoices(ctx: Context, id: string, supportsAccountTask
       [`${id}.account.options`]: input => maaOptionSchema(accountInput(input), id === 'mss'),
       ...(id === 'mss' && { 'mss.account.tribulation-stages': input => maaTribulationStages(accountInput(input)) }),
     })
+    ui(scope).scope(scope, undefined, {
+      [`${id}.account.task-queue.catalog`]: input => maaTaskCatalog(accountInput(input), id === 'mss', supportsAccountTask),
+    }, {}, { capability: 'workspace.manage' })
   })
 }
 
