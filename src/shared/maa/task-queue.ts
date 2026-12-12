@@ -5,6 +5,8 @@ export type MaaTaskQueueItem = {
   name: string
   enabled?: boolean
   weekdays?: number[]
+  /** Display name for this copy of the task, at most 40 characters. Does not affect which task runs. */
+  label?: string
   options?: Record<string, MaaOptionValue>
 }
 
@@ -25,7 +27,8 @@ export function readMaaTaskQueue(value: unknown): MaaTaskQueueItem[] | undefined
   if (!Array.isArray(entries) || entries.length > 250) throw new Error('任务实例队列必须是至多 250 项的列表')
   const queue = entries.map((item: unknown): MaaTaskQueueItem => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) throw new Error('任务实例格式无效')
-    const { name, enabled, weekdays, options } = item as Record<string, unknown>
+    const { name, enabled, weekdays, options, label } = item as Record<string, unknown>
+    if (label !== undefined && (typeof label !== 'string' || label.length > 40)) throw new Error('任务实例名称不能超过 40 个字符')
     if (typeof name !== 'string' || !name.trim()) throw new Error('任务实例缺少名称')
     if (enabled !== undefined && typeof enabled !== 'boolean') throw new Error('任务启用状态必须是布尔值')
     if (weekdays !== undefined && (!Array.isArray(weekdays) || weekdays.some(day => !Number.isInteger(day) || day < 0 || day > 6))) {
@@ -34,7 +37,7 @@ export function readMaaTaskQueue(value: unknown): MaaTaskQueueItem[] | undefined
     if (options !== undefined && (!options || typeof options !== 'object' || Array.isArray(options))) {
       throw new Error('任务选项必须是按名称填写的对象')
     }
-    return { name, ...(enabled !== undefined && { enabled }), ...(weekdays !== undefined && { weekdays: weekdays as number[] }),
+    return { name, ...(typeof label === 'string' && label.trim() && { label: label.trim() }), ...(enabled !== undefined && { enabled }), ...(weekdays !== undefined && { weekdays: weekdays as number[] }),
       ...(options !== undefined && { options: options as MaaTaskQueueItem['options'] }) }
   })
   return queue.length ? queue : undefined

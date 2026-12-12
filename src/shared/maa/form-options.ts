@@ -4,6 +4,7 @@ import { text, ui } from '@auto-mas/plugin-sdk/server/features'
 import type { SchemaNode } from '@auto-mas/plugin-sdk/server/schema'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
+import { maaServices, type MaaProjectsService } from './auto-update.ts'
 import { inspectProject } from './project.ts'
 
 type ChoiceKind = 'controllers' | 'resources' | 'tasks' | 'presets'
@@ -43,7 +44,7 @@ export async function maaTaskCatalog(input: Input, allowWin32Only: boolean, supp
     tasks: project.tasks.filter(item => allowed(item) && (!supportsTask || supportsTask(item.entry)))
       .map(({ name, label, defaultCheck, repeatCount, options }) => ({ name, label, defaultCheck, repeatCount, options })),
     options: project.options.filter(item => allowed(item) && safeKey(item.name)).map(item => ({
-      ...item, inputs: item.inputs.filter(field => !field.password && safeKey(field.name)),
+      ...item, inputs: item.inputs.filter(field => safeKey(field.name)),
     })),
     presets: project.presets.filter(allowed),
     preset: input.preset,
@@ -58,12 +59,17 @@ export async function maaOptionSchema(input: Input, allowWin32Only = false): Pro
     if (!safeKey(option.name) || option.controllers && (!controller || !option.controllers.includes(controller.name)) ||
       option.resources && (!resource || !option.resources.includes(resource.name))) continue
     if (option.type === 'input') {
-      const entries: [string, SchemaNode][] = option.inputs.filter(item => !item.password && safeKey(item.name)).map(item => [item.name,
+      const entries: [string, SchemaNode][] = option.inputs.filter(item => safeKey(item.name)).map(item => [item.name,
         { type: 'string', meta: { title: item.label, default: item.default } }])
       if (entries.length) dict[option.name] = { type: 'object', dict: Object.fromEntries(entries), meta: { title: option.label } }
       continue
     }
-    if (!['select', 'switch', 'checkbox'].includes(option.type) || !option.cases.length) continue
+    if (option.type === 'hotkey') {
+      const keys = option.hotkeys.filter(item => safeKey(item.name)).map(item => [item.name, { type: 'string', meta: { title: item.label, default: item.default } }] as [string, SchemaNode])
+      if (keys.length) dict[option.name] = { type: 'object', dict: Object.fromEntries(keys), meta: { title: option.label } }
+      continue
+    }
+    if (!['select', 'switch', 'checkbox', 'scan_select'].includes(option.type) || !option.cases.length) continue
     const cases: SchemaNode = { type: 'union', list: option.cases.map(item => ({ type: 'const', value: item.name, meta: { description: item.label } })) }
     const meta = { title: option.label, default: option.defaultCase }
     dict[option.name] = option.type === 'checkbox' ? { type: 'array', inner: cases, meta } : { ...cases, meta }
@@ -73,6 +79,12 @@ export async function maaOptionSchema(input: Input, allowWin32Only = false): Pro
 
 export function registerMaaChoices(ctx: Context, id: string, supportsAccountTask?: (entry: string) => boolean) {
   const kinds: ChoiceKind[] = ['controllers', 'resources', 'tasks', 'presets']
+  // The project manager plugin offers update-before-run through this service. Without it the step is skipped.
+  const inject = ctx.inject as unknown as (names: string[], callback: (scope: Context) => void) => void
+  inject.call(ctx, ['maafw.projects'], scope => {
+    maaServices.projects = (scope as unknown as { get(name: string): unknown }).get('maafw.projects') as MaaProjectsService
+    scope.on('dispose', () => { maaServices.projects = undefined })
+  })
   ctx.inject(['mas.ui'], scope => {
     const registry = ui(scope)
     registry.client(scope, `builtin:field.${id}-task-queue`, {

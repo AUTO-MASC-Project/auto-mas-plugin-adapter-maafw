@@ -13,6 +13,8 @@ export function maaAccountFields(id: string): Field[] {
     { ...choice('preset', '账号项目预设覆盖', 'select', 'presets', selection), hint: '未选账号任务队列时，账号预设优先于任务计划和托管队列。' },
     { ...choice('tasks', '账号任务队列覆盖', 'multiselect', 'tasks', selection), hint: '留空时按账号预设、任务计划或托管设置执行。' },
     maaTaskQueueField(id, true),
+    { key: 'address', label: '账号 ADB 设备地址覆盖（可选）', hint: '同一托管下的账号使用不同设备时填写。留空沿用托管或账号关联的设备。' },
+    { key: 'windowHandle', label: '账号 Win32 窗口句柄覆盖（可选）', kind: 'number', hint: '同一托管下的多个账号对应不同窗口时填写。' },
     { ...choice('projectOptions', '账号 ProjectInterface 选项覆盖', 'json-object', 'options', selection), hint: '只覆盖已填写的值。专项账号字段优先于同名选项。' },
   ]
 }
@@ -56,6 +58,9 @@ export function applyMaaAccountSettings(input: MaaRunInput, account: Input): Maa
   const tasks = accountTasks(account.tasks)
   const taskQueue = readMaaTaskQueue(account.taskQueue) ?? (preset || tasks ? undefined : input.taskQueue)
   const overrides = accountOptions(account.projectOptions)
+  const address = typeof account.address === 'string' && account.address.trim() ? account.address.trim() : undefined
+  const handle = account.windowHandle === undefined || account.windowHandle === '' || account.windowHandle === null ? undefined : Number(account.windowHandle)
+  if (handle !== undefined && (!Number.isSafeInteger(handle) || handle <= 0)) throw new Error('账号窗口句柄必须是正整数')
   const options = new Map(Object.entries(input.options ?? {}))
   for (const [key, value] of Object.entries(overrides ?? {})) {
     const inherited = options.get(key)
@@ -63,6 +68,8 @@ export function applyMaaAccountSettings(input: MaaRunInput, account: Input): Maa
   }
   return {
     ...input,
+    address: address ?? input.address,
+    windowHandle: handle ?? input.windowHandle,
     controller: selection(account, 'controller') ?? input.controller,
     resource: selection(account, 'resource') ?? input.resource,
     preset: preset ?? input.preset,

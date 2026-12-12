@@ -69,15 +69,19 @@ export function mount(host, context) {
         for (const field of option.inputs) {
           const control = node('input')
           const existing = own(current, field.name)
-          control.value = existing ?? ''
-          control.placeholder = field.default ?? '继承'
+          control.value = field.password && String(existing ?? '').startsWith('mas-secret:') ? '' : existing ?? ''
+          if (field.password) control.type = 'password'
+          control.placeholder = field.password && existing !== undefined ? '已保存，留空保持不变' : field.default ?? '继承'
+          control.title = field.verifyError ?? ''
           const inherited = node('input')
           inherited.type = 'checkbox'
           inherited.checked = existing === undefined
           control.disabled = inherited.checked
           const update = () => {
             const values = { ...own(entry.options, key) }
-            if (!inherited.checked) values[field.name] = control.value
+            // A saved password stays as it is until a new one is typed.
+            if (!inherited.checked && !(field.password && !control.value && existing !== undefined)) values[field.name] = control.value
+            else if (!inherited.checked && field.password) values[field.name] = existing
             else delete values[field.name]
             setOption(key, Object.keys(values).length ? values : undefined, false)
           }
@@ -90,7 +94,21 @@ export function mount(host, context) {
           row.append(label(`${option.label} · ${field.label}`, control), ' ', label('继承', inherited))
           parent.append(row)
         }
-      } else if (option.type === 'select' || option.type === 'switch') {
+      } else if (option.type === 'hotkey') {
+        for (const hotkey of option.hotkeys ?? []) {
+          const control = node('input')
+          const existing = own(current, hotkey.name)
+          control.value = existing ?? ''
+          control.placeholder = hotkey.default ?? 'Ctrl+Alt+A'
+          control.addEventListener('input', () => {
+            const values = { ...own(entry.options, key) }
+            if (control.value) values[hotkey.name] = control.value
+            else delete values[hotkey.name]
+            setOption(key, Object.keys(values).length ? values : undefined, false)
+          })
+          parent.append(label(`${option.label} · ${hotkey.label}`, control))
+        }
+      } else if (option.type === 'select' || option.type === 'switch' || option.type === 'scan_select') {
         const control = choices(option.cases, current, '继承')
         control.addEventListener('change', () => setOption(key, control.value || undefined))
         parent.append(label(option.label, control))
@@ -139,7 +157,8 @@ export function mount(host, context) {
       const task = tasks.find(item => item.name === entry.name)
       const item = node('li')
       const details = node('details')
-      const summary = node('summary', task?.label ?? `${entry.name}（当前选择不可用）`)
+      const title = () => entry.label || task?.label || entry.name
+      const summary = node('summary', task ? title() : `${entry.name}（当前选择不可用）`)
       if (entry.enabled === false) summary.append('（停用）')
       details.append(summary)
       const enabled = node('input')
@@ -148,10 +167,21 @@ export function mount(host, context) {
       enabled.addEventListener('change', () => {
         entry.enabled = enabled.checked
         save(false)
-        summary.textContent = task?.label ?? entry.name
+        summary.textContent = title()
         if (!enabled.checked) summary.append('（停用）')
       })
-      const days = node('div', '运行星期（不选即每天） ')
+      const rename = node('input')
+      rename.maxLength = 40
+      rename.value = entry.label ?? ''
+      rename.placeholder = task?.label ?? entry.name
+      rename.addEventListener('input', () => {
+        if (rename.value.trim()) entry.label = rename.value.trim()
+        else delete entry.label
+        save(false)
+        summary.textContent = title()
+        if (entry.enabled === false) summary.append('（停用）')
+      })
+      const days = node('div', '运行星期（不选或全选即每天） ')
       for (const [day, title] of weekdays.entries()) {
         const control = node('input')
         control.type = 'checkbox'
@@ -161,6 +191,7 @@ export function mount(host, context) {
           if (control.checked) values.add(day)
           else values.delete(day)
           entry.weekdays = [...values].sort()
+          if (entry.weekdays.length === 7) delete entry.weekdays
           save(false)
         })
         days.append(label(title, control), ' ')
@@ -184,7 +215,7 @@ export function mount(host, context) {
         queue.splice(index, 1)
         save()
       })
-      details.append(label('启用', enabled), ' ', up, ' ', down, ' ', copy, ' ', remove, days, renderOptions(entry, task))
+      details.append(label('启用', enabled), ' ', label('显示名', rename), ' ', up, ' ', down, ' ', copy, ' ', remove, days, renderOptions(entry, task))
       details.addEventListener('toggle', () => details.open ? opened.add(index) : opened.delete(index))
       details.open = opened.has(index)
       item.append(details)

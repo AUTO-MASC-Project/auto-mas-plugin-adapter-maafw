@@ -8,6 +8,10 @@ import type { Adapter } from '@auto-mas/plugin-sdk/server/execution'
 import type { Field, Input } from '@auto-mas/plugin-sdk/server/ui'
 import type { MaaRunInput } from './maa/project.ts'
 import { activeMaaTaskQueue, maaTaskQueueField, readMaaTaskQueue } from './maa/task-queue.ts'
+import { maaFromLegacy, maaPolicyFields, maaRunDefaults, readMaaPolicy, savedMaaPolicy } from './maa/policy.ts'
+import { prepareMaaUpdate, updateBeforeRun, maaUpdateFields } from './maa/auto-update.ts'
+import { MaaRunReport, parseMaaTaskLog } from './maa/run-report.ts'
+import { passwordInputs, sealOptions, sealQueue } from './maa/secrets.ts'
 
 export const maaFields: Field[] = [
   { key: 'projectPath', label: '项目目录', kind: 'hostpath', directory: true, required: true, hint: '包含 interface.json 的 ProjectInterface V2 项目。' },
@@ -24,6 +28,8 @@ export const maaFields: Field[] = [
   { key: 'nativePython', label: '原生运行器 Python（可选）', kind: 'hostpath', hint: '选择装有与项目库同版本 maafw 绑定的 Python。两项留空时使用随包 Node SDK。' },
   { key: 'nativeLibraries', label: '项目原生库目录（可选）', kind: 'hostpath', directory: true, hint: '与上面的解释器一并设置。可在项目管理检查绑定与原生库版本。' },
   { key: 'projectOptions', label: 'ProjectInterface 选项', kind: 'json-object', source: 'maafw.options', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'] },
+  ...maaPolicyFields('maafw'),
+  ...maaUpdateFields(),
 ]
 
 export function maaFieldsFor(adapter: string) {
@@ -31,13 +37,14 @@ export function maaFieldsFor(adapter: string) {
     : field.source ? { ...field, source: field.source.replace(/^maafw\./u, `${adapter}.`) } : field)
 }
 
-export async function prepareMaa(input: Input) {
+export async function prepareMaa(input: Input, files?: PluginFiles, previous?: Input) {
   const projectPath = optionalText(input.projectPath)
   const controller = optionalText(input.controller) || undefined
   const resource = optionalText(input.resource) || undefined
   const preset = optionalText(input.preset) || undefined
   const tasks = textList(input.tasks)
-  const taskQueue = readMaaTaskQueue(input.taskQueue)
+  let taskQueue = readMaaTaskQueue(input.taskQueue)
+  const policy = { ...savedMaaPolicy(input), ...await prepareMaaUpdate(files, input, previous) }
   const raw = input.projectOptions
   const agentPython = optionalText(input.agentPython) || undefined
   const agentNodeRoot = optionalText(input.agentNodeRoot) || undefined
@@ -47,22 +54,20 @@ export async function prepareMaa(input: Input) {
   const nativePython = optionalText(input.nativePython) || undefined
   const nativeLibraries = optionalText(input.nativeLibraries) || undefined
   if (nativePython || nativeLibraries) await (await import('./maa/native-runtime.ts')).nativeRuntimePaths(nativePython, nativeLibraries)
-  const projectOptions: MaaRunInput['options'] = typeof raw === 'string' && raw.trim() ? JSON.parse(raw) : typeof raw === 'object' && raw ? raw as MaaRunInput['options'] : undefined
+  let projectOptions: MaaRunInput['options'] = typeof raw === 'string' && raw.trim() ? JSON.parse(raw) : typeof raw === 'object' && raw ? raw as MaaRunInput['options'] : undefined
   if (projectOptions && Array.isArray(projectOptions)) throw new Error('PI 选项必须为 JSON 对象')
   const { inspectProject, loadProject, planRun } = await import('./maa/project.ts')
   const schema = await inspectProject(projectPath)
   if (agentNodeRoot) await (await import('./maa/node-agent-path.ts')).readNodeAgentEnvironment(agentNodeRoot, schema.projectPath)
-  if (projectOptions) {
-    for (const option of schema.options) {
-      const values = projectOptions[option.name]
-      if (!values || typeof values !== 'object' || Array.isArray(values)) continue
-      if (option.inputs.some(input => input.password && Object.hasOwn(values, input.name))) throw new Error('当前版本无法安全保存 MaaFramework 密码选项')
-    }
+  const passwords = passwordInputs(schema.options)
+  if (passwords.size && files) {
+    projectOptions = await sealOptions(files, projectOptions, passwords)
+    taskQueue = await sealQueue(files, taskQueue, passwords)
   }
   if (preset || taskQueue || tasks.length || schema.tasks.some(task => task.defaultCheck) || projectOptions) {
     planRun(await loadProject(projectPath), { projectPath, controller, resource, preset, taskQueue, tasks: tasks.length ? tasks : undefined, options: projectOptions })
   }
-  return { projectPath, controller, resource, preset, tasks, taskQueue: taskQueue && JSON.stringify(taskQueue), projectOptions, agentPython, agentNodeRoot, nativePython, nativeLibraries, address: optionalText(input.address) || undefined,
+  return { ...policy, projectPath, controller, resource, preset, tasks, taskQueue: taskQueue && JSON.stringify(taskQueue), projectOptions, agentPython, agentNodeRoot, nativePython, nativeLibraries, address: optionalText(input.address) || undefined,
     adbPath: optionalText(input.adbPath) || undefined, windowHandle: input.windowHandle ? Number(input.windowHandle) : undefined }
 }
 
@@ -77,19 +82,51 @@ export function maaRunInput(config: Input, plannedTasks?: unknown): MaaRunInput 
     agentNodeRoot: optionalText(config.agentNodeRoot) || undefined,
     nativePython: optionalText(config.nativePython) || undefined, nativeLibraries: optionalText(config.nativeLibraries) || undefined,
     windowHandle: config.windowHandle as number, options: config.projectOptions as MaaRunInput['options'],
+    ...(({ periodTasks: _period, ...rest }) => rest)(readMaaPolicy(config)),
   }
 }
+
+/** Seals password inputs in an account's own options and queue. Needs the script's project to know which inputs are passwords. */
+export async function sealMaaAccount(files: PluginFiles, script: { adapterConfig?: unknown; projectPath?: string }, input: Input): Promise<Input> {
+  const projectPath = optionalText((script.adapterConfig as Input | undefined)?.projectPath ?? script.projectPath)
+  if (!projectPath || (input.projectOptions === undefined && input.taskQueue === undefined)) return input
+  const passwords = passwordInputs((await (await import('./maa/project.ts')).inspectProject(projectPath)).options)
+  if (!passwords.size) return input
+  const result: Input = { ...input }
+  const raw = input.projectOptions
+  const options = typeof raw === 'string' && raw.trim() ? JSON.parse(raw) : typeof raw === 'object' && raw && !Array.isArray(raw) ? raw as Record<string, unknown> : undefined
+  if (options) result.projectOptions = await sealOptions(files, options, passwords)
+  const queue = readMaaTaskQueue(input.taskQueue)
+  if (queue) result.taskQueue = JSON.stringify(await sealQueue(files, queue, passwords))
+  return result
+}
+
+/** Period limits and the per account key used to keep their completion records apart. */
+export function maaRunScope(script: { id?: string; accountId?: string }, config: Input) {
+  return { id: script.accountId ?? script.id ?? 'default', periodTasks: readMaaPolicy(config).periodTasks }
+}
+
+export function maaObserver() {
+  const report = new MaaRunReport()
+  return { line: (text: string) => report.line(text), finish: (outcome: 'success' | 'error' | 'cancelled') => outcome === 'cancelled' ? undefined : report.result(outcome) }
+}
+
+export const maaRunHooks = { runDefaults: maaRunDefaults, parseTaskLog: (line: string) => parseMaaTaskLog(line) }
 
 export function createMaaAdapter(files: PluginFiles): AdapterSpec {
   const runMaaProject: Adapter = async (script, config) => {
     const { runMaaSelected } = await import('./maa/native-runtime.ts')
-    const input = applyMaaAccountSettings(maaRunInput(script), script.accountConfig as Input ?? {})
-    await runMaaSelected(activeMaaTaskQueue(input), config, files)
+    const saved = { ...script, ...script.adapterConfig as Input | undefined }
+    await updateBeforeRun(files, saved, config.log, config.signal)
+    const input = applyMaaAccountSettings(maaRunInput(saved), script.accountConfig as Input ?? {})
+    await runMaaSelected(activeMaaTaskQueue(input), config, files, maaRunScope(script, saved))
   }
 
   return {
     id: 'maafw', title: 'MaaFramework', description: '通过官方 Node SDK 运行 ProjectInterface V2 项目。', group: '通用',
-    scriptFields: maaFields, accountFields: maaAccountFields('maafw'), usesPlan: true, prepare: prepareMaa, run: runMaaProject,
+    scriptFields: maaFields, accountFields: maaAccountFields('maafw'), usesPlan: true, prepare: (input, previous) => prepareMaa(input, files, previous), run: runMaaProject,
+    ...maaRunHooks, observeLog: () => maaObserver(), fromLegacy: maaFromLegacy,
+    prepareAccount: (script, input) => sealMaaAccount(files, script, input),
     hostedScriptFields: ['projectPath', 'controller', 'resource', 'preset'],
     async validateAccount(script, account) {
       if (!Object.keys(account).length) return
