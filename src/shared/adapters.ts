@@ -5,7 +5,7 @@ import { optionalText, textList, type AdapterSpec } from '@auto-mas/plugin-sdk/s
 export { adapterFeature, optionalText, textList, type AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
 import { applyMaaAccountSettings, maaAccountFields } from './maa/account-settings.ts'
 import type { Adapter } from '@auto-mas/plugin-sdk/server/execution'
-import type { Field, Input } from '@auto-mas/plugin-sdk/server/ui'
+import type { Field, FormSection, Input } from '@auto-mas/plugin-sdk/server/ui'
 import type { MaaRunInput } from './maa/project.ts'
 import { activeMaaTaskQueue, maaTaskQueueField, readMaaTaskQueue } from './maa/task-queue.ts'
 import { maaFromLegacy, maaPolicyFields, maaRunDefaults, readMaaPolicy, savedMaaPolicy } from './maa/policy.ts'
@@ -13,27 +13,60 @@ import { prepareMaaUpdate, updateBeforeRun, maaUpdateFields } from './maa/auto-u
 import { MaaRunReport, parseMaaTaskLog } from './maa/run-report.ts'
 import { passwordInputs, sealOptions, sealQueue } from './maa/secrets.ts'
 
+const projectSection = '项目与任务'
+const deviceSection = '关联设备'
+const limitSection = '任务时限'
+const updateSection = '自动更新'
+const advancedSection = '高级设置'
+const accountOptionsSection = '项目选项覆盖'
+const inSection = (section: string, fields: Field[]): Field[] => fields.map(field => ({ ...field, section }))
+const methodField = (field: Field) => /^(adb|win32)/u.test(field.key)
+
 export const maaFields: Field[] = [
-  { key: 'projectPath', label: '项目目录', kind: 'hostpath', directory: true, required: true, hint: '包含 interface.json 的 ProjectInterface V2 项目。' },
-  { key: 'controller', label: '控制器', kind: 'select', source: 'maafw.controllers', sourceBy: 'projectPath', hint: '留空时使用项目中首个可用控制器。' },
-  { key: 'resource', label: '资源', kind: 'select', source: 'maafw.resources', sourceBy: 'projectPath', sourceInputs: ['controller'], hint: '留空时使用控制器的首个可用资源。' },
-  { key: 'preset', label: '项目预设', kind: 'select', source: 'maafw.presets', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'], hint: '使用上游预设的任务顺序和任务选项。下方可自选任务队列。' },
-  { key: 'tasks', label: '任务队列', kind: 'multiselect', source: 'maafw.tasks', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'], hint: '留空时执行所选预设的任务，或项目默认勾选的任务。' },
-  maaTaskQueueField('maafw'),
-  { key: 'address', label: 'ADB 设备地址' },
-  { key: 'adbPath', label: 'ADB 可执行文件', kind: 'hostpath' },
-  { key: 'windowHandle', label: 'Win32 窗口句柄', kind: 'number' },
-  { key: 'agentPython', label: 'Agent Python（可选）', kind: 'hostpath', hint: '使用默认 Python，或在 MaaFramework 项目管理中准备独立运行环境后选择其解释器。' },
-  { key: 'agentNodeRoot', label: 'Node Agent 环境（可选）', kind: 'hostpath', directory: true, hint: '选择项目管理返回的环境目录。更新项目代码或 npm 锁文件后，请重新准备环境。' },
-  { key: 'nativePython', label: '原生运行器 Python（可选）', kind: 'hostpath', hint: '选择装有与项目库同版本 maafw 绑定的 Python。两项留空时使用随包 Node SDK。' },
-  { key: 'nativeLibraries', label: '项目原生库目录（可选）', kind: 'hostpath', directory: true, hint: '与上面的解释器一并设置。可在项目管理检查绑定与原生库版本。' },
-  { key: 'projectOptions', label: 'ProjectInterface 选项', kind: 'json-object', source: 'maafw.options', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'] },
-  ...maaPolicyFields('maafw'),
-  ...maaUpdateFields(),
+  ...inSection(projectSection, [
+    { key: 'projectPath', label: '项目目录', kind: 'hostpath', directory: true, required: true, hint: '包含 interface.json 的 ProjectInterface V2 项目。' },
+    { key: 'controller', label: '控制器', kind: 'select', source: 'maafw.controllers', sourceBy: 'projectPath', hint: '留空时使用项目中首个可用控制器。' },
+    { key: 'resource', label: '资源', kind: 'select', source: 'maafw.resources', sourceBy: 'projectPath', sourceInputs: ['controller'], hint: '留空时使用控制器的首个可用资源。' },
+    { key: 'preset', label: '项目预设', kind: 'select', source: 'maafw.presets', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'], hint: '使用上游预设的任务顺序和任务选项。下方可自选任务队列。' },
+    { key: 'tasks', label: '任务队列', kind: 'multiselect', source: 'maafw.tasks', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'], hint: '留空时执行所选预设的任务，或项目默认勾选的任务。' },
+    maaTaskQueueField('maafw'),
+    { key: 'projectOptions', label: 'ProjectInterface 选项', kind: 'json-object', source: 'maafw.options', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'] },
+  ]),
+  ...inSection(deviceSection, [
+    { key: 'address', label: 'ADB 设备地址' },
+    { key: 'adbPath', label: 'ADB 可执行文件', kind: 'hostpath' },
+    { key: 'windowHandle', label: 'Win32 窗口句柄', kind: 'number' },
+  ]),
+  ...maaPolicyFields('maafw').filter(field => !methodField(field)).map(field => ({ ...field, section: limitSection })),
+  ...inSection(advancedSection, [
+    { key: 'agentPython', label: 'Agent Python（可选）', kind: 'hostpath', hint: '留空使用默认 Python，或选择项目管理中准备的独立环境解释器。' },
+    { key: 'agentNodeRoot', label: 'Node Agent 环境（可选）', kind: 'hostpath', directory: true, hint: '选择项目管理返回的环境目录。更新项目代码或 npm 锁文件后需重新准备。' },
+    { key: 'nativePython', label: '原生运行器 Python（可选）', kind: 'hostpath', hint: '需装有与项目库同版本的 maafw 绑定。与下一项都留空时使用随包 Node SDK。' },
+    { key: 'nativeLibraries', label: '项目原生库目录（可选）', kind: 'hostpath', directory: true, hint: '与上面的解释器一并设置。可在项目管理检查绑定与原生库版本。' },
+  ]),
+  ...inSection(advancedSection, maaPolicyFields('maafw').filter(methodField)),
+  ...inSection(updateSection, maaUpdateFields()),
+]
+
+export const maaScriptSections: FormSection[] = [
+  { title: projectSection, description: '要运行的项目、控制器、资源、任务和项目选项。' },
+  { title: deviceSection, description: '运行时使用的模拟器、ADB 设备或 Win32 窗口。' },
+  { title: limitSection, description: '单任务超时，以及按天、周、月只跑一次的任务。', collapsed: true },
+  { title: advancedSection, description: 'Agent 运行环境、原生运行器以及截图和输入方式，通常无需修改。', collapsed: true },
+  { title: updateSection, description: '运行前更新项目管理插件托管的项目副本。', collapsed: true },
+]
+
+/** Account overrides: selections stay in「专项配置」with the task plan, device overrides join「运行设备」. */
+export function maaAccountFieldsWithSections(id: string): Field[] {
+  return maaAccountFields(id).map(field => field.key === 'address' || field.key === 'windowHandle' ? { ...field, section: '运行设备' }
+    : field.key === 'projectOptions' ? { ...field, section: accountOptionsSection } : field)
+}
+export const maaAccountSections: FormSection[] = [
+  { title: accountOptionsSection, description: '只覆盖本账号填写的 ProjectInterface 选项。', collapsed: true },
 ]
 
 export function maaFieldsFor(adapter: string) {
-  return maaFields.map(field => field.key === 'taskQueue' ? maaTaskQueueField(adapter)
+  return maaFields.map(field => field.key === 'taskQueue' ? { ...maaTaskQueueField(adapter), section: field.section }
     : field.source ? { ...field, source: field.source.replace(/^maafw\./u, `${adapter}.`) } : field)
 }
 
@@ -124,7 +157,7 @@ export function createMaaAdapter(files: PluginFiles): AdapterSpec {
 
   return {
     id: 'maafw', title: 'MaaFramework', description: '通过官方 Node SDK 运行 ProjectInterface V2 项目。', group: '通用',
-    scriptFields: maaFields, accountFields: maaAccountFields('maafw'), usesPlan: true, prepare: (input, previous) => prepareMaa(input, files, previous), run: runMaaProject,
+    scriptFields: maaFields, scriptSections: maaScriptSections, accountFields: maaAccountFieldsWithSections('maafw'), accountSections: maaAccountSections, usesPlan: true, prepare: (input, previous) => prepareMaa(input, files, previous), run: runMaaProject,
     ...maaRunHooks, observeLog: () => maaObserver(), fromLegacy: maaFromLegacy,
     prepareAccount: (script, input) => sealMaaAccount(files, script, input),
     hostedScriptFields: ['projectPath', 'controller', 'resource', 'preset'],

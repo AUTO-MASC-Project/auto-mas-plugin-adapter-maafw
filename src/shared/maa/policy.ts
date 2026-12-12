@@ -17,7 +17,7 @@ export function maaPolicyFields(adapter: string): Field[] {
   const tasks = (key: string, label: string, hint: string): Field => ({ key, label, kind: 'multiselect', source: `${adapter}.tasks`, sourceBy: 'projectPath',
     sourceInputs: ['controller', 'resource'], hint })
   return [
-    { key: 'taskTimeLimit', label: '单任务时限（分钟）', kind: 'number', default: defaultTaskLimit, hint: '0 表示不限。某个任务卡住时到点只停它并记为失败，随后继续后面的任务；第一个任务超时则结束本轮。' },
+    { key: 'taskTimeLimit', label: '单任务时限（分钟）', kind: 'number', default: defaultTaskLimit, hint: '0 表示不限。超时只停止当前任务并记为失败，再继续后续任务；首个任务超时则结束本轮。' },
     { key: 'taskTimeLimits', label: '按任务名覆盖时限（可选）', kind: 'textarea', hint: '每行一项，格式“任务名=分钟”。0 表示该任务不限时。' },
     tasks('dailyOnceTasks', '每天只跑一次的任务（可选）', '这些任务正常完成后，当天（以北京时间 4 点为界）剩余时间跳过。完成记录按账号保存。'),
     tasks('weeklyOnceTasks', '每周只跑一次的任务（可选）', '正常完成后，本周剩余时间跳过。'),
