@@ -26,8 +26,9 @@ export function maaUpdateFields(): Field[] {
     { key: 'updateSource', label: '更新源', kind: 'select', default: 'github', visibleWhen: visible, options: [{ label: 'GitHub', value: 'github' }, { label: 'Mirror酱（需要 CDK）', value: 'mirrorchyan' }] },
     { key: 'updateChannel', label: '更新通道', kind: 'select', default: 'stable', visibleWhen: visible, options: [{ label: '稳定版', value: 'stable' }, { label: '测试版', value: 'beta' }] },
     { key: 'updatePackageMode', label: '更新方式', kind: 'select', default: 'full', visibleWhen: visible, options: [{ label: '完整包', value: 'full' }, { label: '增量包（不可用时自动改用完整包）', value: 'incremental' }] },
-    { key: 'mirrorCdk', label: 'Mirror酱 CDK', kind: 'password', visibleWhen: visible, hint: '已保存的内容不会回显，留空表示保持不变。' },
-    { key: 'updateProxy', label: '更新代理地址（可选）', visibleWhen: visible, hint: '形如 http://127.0.0.1:7890，仅用于更新请求。' },
+    { key: 'mirrorCdk', label: 'Mirror酱 CDK', kind: 'password', visibleWhen: { and: [visible, { key: 'updateSource', equals: 'mirrorchyan' }] }, hint: '已保存的内容不会回显，留空表示保持不变。' },
+    { key: 'updateProxy', label: '更新代理地址（可选）', visibleWhen: visible, maxLength: 2048,
+      pattern: String.raw`\s*[hH][tT][tT][pP][sS]?://[^\s/]+(?::\d+)?/?\s*`, patternHint: '形如 http://127.0.0.1:7890', hint: '形如 http://127.0.0.1:7890，仅用于更新请求。' },
   ]
 }
 

@@ -14,7 +14,7 @@ export function maaAccountFields(id: string): Field[] {
     { ...choice('tasks', '账号任务队列覆盖', 'multiselect', 'tasks', selection), hint: '留空时按账号预设、任务计划或托管设置执行。' },
     maaTaskQueueField(id, true),
     { key: 'address', label: '账号 ADB 设备地址覆盖（可选）', hint: '同一托管下的账号使用不同设备时填写。留空沿用托管或账号关联的设备。' },
-    { key: 'windowHandle', label: '账号 Win32 窗口句柄覆盖（可选）', kind: 'number', hint: '同一托管下的多个账号对应不同窗口时填写。' },
+    { key: 'windowHandle', label: '账号 Win32 窗口句柄覆盖（可选）', kind: 'number', min: 1, max: Number.MAX_SAFE_INTEGER, step: 1, hint: '同一托管下的多个账号对应不同窗口时填写。' },
     { ...choice('projectOptions', '账号 ProjectInterface 选项覆盖', 'json-object', 'options', selection), hint: '只覆盖已填写的值。专项账号字段优先于同名选项。' },
   ]
 }

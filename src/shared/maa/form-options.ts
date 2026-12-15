@@ -87,7 +87,7 @@ export function registerMaaChoices(ctx: Context, id: string, supportsAccountTask
   })
   ctx.inject(['mas.ui'], scope => {
     const registry = ui(scope)
-    registry.client(scope, `builtin:field.${id}-task-queue`, {
+    registry.fieldEditor(scope, `${id}-task-queue`, {
       root: fileURLToPath(new URL('../../client/', import.meta.url)), entry: 'task-queue.js',
       access: { capability: 'workspace.manage' },
     })

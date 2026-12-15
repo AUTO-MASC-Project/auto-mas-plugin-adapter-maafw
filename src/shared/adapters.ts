@@ -35,7 +35,7 @@ export const maaFields: Field[] = [
   ...inSection(deviceSection, [
     { key: 'address', label: 'ADB 设备地址' },
     { key: 'adbPath', label: 'ADB 可执行文件', kind: 'hostpath' },
-    { key: 'windowHandle', label: 'Win32 窗口句柄', kind: 'number' },
+    { key: 'windowHandle', label: 'Win32 窗口句柄', kind: 'number', min: 1, max: Number.MAX_SAFE_INTEGER, step: 1 },
   ]),
   ...maaPolicyFields('maafw').filter(field => !methodField(field)).map(field => ({ ...field, section: limitSection })),
   ...inSection(advancedSection, [
@@ -158,10 +158,16 @@ export function createMaaAdapter(files: PluginFiles): AdapterSpec {
   return {
     id: 'maafw', title: 'MaaFramework', description: '通过官方 Node SDK 运行 ProjectInterface V2 项目。', group: '通用',
     isolation: { mode: 'copy' },
+    links: [{ label: '预览项目', href: '/plugins?plugin=maafw-projects' }],
     scriptFields: maaFields, scriptSections: maaScriptSections, accountFields: maaAccountFieldsWithSections('maafw'), accountSections: maaAccountSections, usesPlan: true, prepare: input => prepareMaa(input, files), run: runMaaProject,
     ...maaRunHooks, observeLog: () => maaObserver(), fromLegacy: maaFromLegacy,
     prepareAccount: (script, input) => sealMaaAccount(files, script, input),
     hostedScriptFields: ['projectPath', 'controller', 'resource', 'preset'],
+    exceptions: [{
+      kind: 'ui.editor', summary: '任务实例队列由插件自带的编辑器编辑',
+      reason: '同一任务可以重复添加，每一项各有运行星期和 ProjectInterface 选项，宿主的声明式字段表达不了这种嵌套列表。',
+      scope: ['taskQueue'],
+    }],
     async validateAccount(script, account) {
       if (!Object.keys(account).length) return
       const input = applyMaaAccountSettings(maaRunInput(script), account)
