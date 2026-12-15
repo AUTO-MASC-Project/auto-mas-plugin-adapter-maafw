@@ -157,6 +157,7 @@ export function createMaaAdapter(files: PluginFiles): AdapterSpec {
 
   return {
     id: 'maafw', title: 'MaaFramework', description: '通过官方 Node SDK 运行 ProjectInterface V2 项目。', group: '通用',
+    isolation: { mode: 'copy' },
     scriptFields: maaFields, scriptSections: maaScriptSections, accountFields: maaAccountFieldsWithSections('maafw'), accountSections: maaAccountSections, usesPlan: true, prepare: (input, previous) => prepareMaa(input, files, previous), run: runMaaProject,
     ...maaRunHooks, observeLog: () => maaObserver(), fromLegacy: maaFromLegacy,
     prepareAccount: (script, input) => sealMaaAccount(files, script, input),
