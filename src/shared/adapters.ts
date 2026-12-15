@@ -4,7 +4,8 @@ import { stat } from 'node:fs/promises'
 import { optionalText, textList, type AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
 export { adapterFeature, optionalText, textList, type AdapterSpec } from '@auto-mas/plugin-sdk/server/adapters'
 import { applyMaaAccountSettings, maaAccountFields } from './maa/account-settings.ts'
-import type { Adapter } from '@auto-mas/plugin-sdk/server/execution'
+import type { Adapter, Script } from '@auto-mas/plugin-sdk/server/execution'
+import type { RunTarget } from '@auto-mas/plugin-sdk/server/run-lifecycle'
 import type { Field, FormSection, Input } from '@auto-mas/plugin-sdk/server/ui'
 import type { MaaRunInput } from './maa/project.ts'
 import { activeMaaTaskQueue, maaTaskQueueField, readMaaTaskQueue } from './maa/task-queue.ts'
@@ -14,7 +15,6 @@ import { MaaRunReport, parseMaaTaskLog } from './maa/run-report.ts'
 import { passwordInputs, sealOptions, sealQueue } from './maa/secrets.ts'
 
 const projectSection = '项目与任务'
-const deviceSection = '关联设备'
 const limitSection = '任务时限'
 const updateSection = '自动更新'
 const advancedSection = '高级设置'
@@ -32,11 +32,6 @@ export const maaFields: Field[] = [
     maaTaskQueueField('maafw'),
     { key: 'projectOptions', label: 'ProjectInterface 选项', kind: 'json-object', source: 'maafw.options', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'] },
   ]),
-  ...inSection(deviceSection, [
-    { key: 'address', label: 'ADB 设备地址' },
-    { key: 'adbPath', label: 'ADB 可执行文件', kind: 'hostpath' },
-    { key: 'windowHandle', label: 'Win32 窗口句柄', kind: 'number', min: 1, max: Number.MAX_SAFE_INTEGER, step: 1 },
-  ]),
   ...maaPolicyFields('maafw').filter(field => !methodField(field)).map(field => ({ ...field, section: limitSection })),
   ...inSection(advancedSection, [
     { key: 'agentPython', label: 'Agent Python（可选）', kind: 'hostpath', hint: '留空使用默认 Python，或选择项目管理中准备的独立环境解释器。' },
@@ -50,16 +45,14 @@ export const maaFields: Field[] = [
 
 export const maaScriptSections: FormSection[] = [
   { title: projectSection, description: '要运行的项目、控制器、资源、任务和项目选项。' },
-  { title: deviceSection, description: '运行时使用的模拟器、ADB 设备或 Win32 窗口。' },
   { title: limitSection, description: '单任务超时，以及按天、周、月只跑一次的任务。', collapsed: true },
   { title: advancedSection, description: 'Agent 运行环境、原生运行器以及截图和输入方式，通常无需修改。', collapsed: true },
   { title: updateSection, description: '运行前更新项目管理插件托管的项目副本。', collapsed: true },
 ]
 
-/** Account overrides: selections stay in「专项配置」with the task plan, device overrides join「运行设备」. */
+/** Account overrides: selections stay in「专项配置」with the task plan, project options get their own section. */
 export function maaAccountFieldsWithSections(id: string): Field[] {
-  return maaAccountFields(id).map(field => field.key === 'address' || field.key === 'windowHandle' ? { ...field, section: '运行设备' }
-    : field.key === 'projectOptions' ? { ...field, section: accountOptionsSection } : field)
+  return maaAccountFields(id).map(field => field.key === 'projectOptions' ? { ...field, section: accountOptionsSection } : field)
 }
 export const maaAccountSections: FormSection[] = [
   { title: accountOptionsSection, description: '只覆盖本账号填写的 ProjectInterface 选项。', collapsed: true },
@@ -100,8 +93,7 @@ export async function prepareMaa(input: Input, files?: PluginFiles) {
   if (preset || taskQueue || tasks.length || schema.tasks.some(task => task.defaultCheck) || projectOptions) {
     planRun(await loadProject(projectPath), { projectPath, controller, resource, preset, taskQueue, tasks: tasks.length ? tasks : undefined, options: projectOptions })
   }
-  return { ...policy, projectPath, controller, resource, preset, tasks, taskQueue: taskQueue && JSON.stringify(taskQueue), projectOptions, agentPython, agentNodeRoot, nativePython, nativeLibraries, address: optionalText(input.address) || undefined,
-    adbPath: optionalText(input.adbPath) || undefined, windowHandle: input.windowHandle ? Number(input.windowHandle) : undefined }
+  return { ...policy, projectPath, controller, resource, preset, tasks, taskQueue: taskQueue && JSON.stringify(taskQueue), projectOptions, agentPython, agentNodeRoot, nativePython, nativeLibraries }
 }
 
 export function maaRunInput(config: Input, plannedTasks?: unknown): MaaRunInput {
@@ -110,11 +102,10 @@ export function maaRunInput(config: Input, plannedTasks?: unknown): MaaRunInput 
   return {
     projectPath: optionalText(config.projectPath), controller: optionalText(config.controller) || undefined,
     resource: optionalText(config.resource) || undefined, preset: optionalText(config.preset) || undefined, tasks: tasks.length ? tasks : undefined, taskQueue,
-    adbPath: optionalText(config.adbPath) || undefined, address: optionalText(config.address) || undefined,
-    adbServerPort: typeof config.adbServerPort === 'number' ? config.adbServerPort : undefined, agentPython: optionalText(config.agentPython) || undefined,
+    agentPython: optionalText(config.agentPython) || undefined,
     agentNodeRoot: optionalText(config.agentNodeRoot) || undefined,
     nativePython: optionalText(config.nativePython) || undefined, nativeLibraries: optionalText(config.nativeLibraries) || undefined,
-    windowHandle: config.windowHandle as number, options: config.projectOptions as MaaRunInput['options'],
+    options: config.projectOptions as MaaRunInput['options'],
     ...(({ periodTasks: _period, ...rest }) => rest)(readMaaPolicy(config)),
   }
 }
@@ -146,18 +137,40 @@ export function maaObserver() {
 
 export const maaRunHooks = { runDefaults: maaRunDefaults, parseTaskLog: (line: string) => parseMaaTaskLog(line) }
 
+/** The device or window the host prepared for this run. */
+export function maaTargetInput(target: RunTarget | undefined): Pick<MaaRunInput, 'adbPath' | 'address' | 'adbServerPort' | 'windowHandle'> {
+  if (target?.kind === 'emulator') return { adbPath: target.adb.adbPath, address: target.adb.serial, adbServerPort: target.adb.serverPort }
+  if (target?.kind === 'pc') return { windowHandle: target.process?.windowHandle }
+  return {}
+}
+
+const record = (value: unknown): Input => value && typeof value === 'object' && !Array.isArray(value) ? value as Input : {}
+
+/** A pc game launched by the host must show its window first when the run uses a Win32 controller. */
+export async function maaNeedsWindow(script: Readonly<Script>): Promise<boolean> {
+  const saved = record(script.adapterConfig)
+  const projectPath = optionalText(saved.projectPath)
+  if (!projectPath) return false
+  const { loadProject, supportsController } = await import('./maa/project.ts')
+  const project = await loadProject(projectPath)
+  const name = optionalText(record(script.accountConfig).controller || saved.controller)
+  const controller = name ? project.controllers.find(item => item.name === name) : project.controllers.find(item => supportsController(item.type))
+  return controller?.type.toLowerCase() === 'win32'
+}
+
 export function createMaaAdapter(files: PluginFiles): AdapterSpec {
   const runMaaProject: Adapter = async (script, config) => {
     const { runMaaSelected } = await import('./maa/native-runtime.ts')
     const saved = { ...script, ...script.adapterConfig as Input | undefined }
     await updateBeforeRun(saved, config)
-    const input = applyMaaAccountSettings(maaRunInput(saved), script.accountConfig as Input ?? {})
+    const input = { ...applyMaaAccountSettings(maaRunInput(saved), script.accountConfig as Input ?? {}), ...maaTargetInput(config.target) }
     await runMaaSelected(activeMaaTaskQueue(input), config, files, maaRunScope(script, saved))
   }
 
   return {
     id: 'maafw', title: 'MaaFramework', description: '通过官方 Node SDK 运行 ProjectInterface V2 项目。', group: '通用',
     isolation: { mode: 'copy' },
+    targets: { supports: [{ kind: 'emulator' }, { kind: 'pc' }, { kind: 'other' }], desktopSession: true, window: maaNeedsWindow },
     links: [{ label: '预览项目', href: '/plugins?plugin=maafw-projects' }],
     scriptFields: maaFields, scriptSections: maaScriptSections, accountFields: maaAccountFieldsWithSections('maafw'), accountSections: maaAccountSections, usesPlan: true, prepare: input => prepareMaa(input, files), run: runMaaProject,
     ...maaRunHooks, observeLog: () => maaObserver(), fromLegacy: maaFromLegacy,

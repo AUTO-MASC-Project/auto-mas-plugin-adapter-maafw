@@ -135,9 +135,7 @@ export function maaFromLegacy(legacy: { config: Input }, scope: 'script' | 'acco
   return present({
     controller: text(info.Controller) ?? text(selection.Controller), resource: text(info.Resource) ?? text(selection.Resource),
     tasks: names(selection.Tasks),
-    address: text(device.AdbAddress), adbPath: text(device.AdbPath),
     adbScreencapMethods: mask(device.AdbScreencapMethods, -57), adbInputMethods: mask(device.AdbInputMethods, -1),
-    windowHandle: typeof device.HWnd === 'number' && device.HWnd > 0 ? device.HWnd : undefined,
     taskTimeLimit: typeof run.TaskTimeLimit === 'number' && run.TaskTimeLimit !== defaultTaskLimit ? run.TaskTimeLimit : undefined,
     taskTimeLimits: overrides,
     dailyOnceTasks: names(run.DailyOnceTasks), weeklyOnceTasks: names(run.WeeklyOnceTasks), monthlyOnceTasks: names(run.MonthlyOnceTasks),
@@ -145,14 +143,10 @@ export function maaFromLegacy(legacy: { config: Input }, scope: 'script' | 'acco
 }
 
 function maaAccountFromLegacy(data: Input): Input {
-  const device = record(data.Device) ?? {}
   const task = record(data.Task) ?? {}
   const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined
   const snapshot = record(parsed(task.TaskSnapshot))
-  const output: Input = {
-    address: text(device.AdbAddress), preset: text(task.SelectedPreset),
-    windowHandle: typeof device.HWnd === 'number' && device.HWnd > 0 ? device.HWnd : undefined,
-  }
+  const output: Input = { preset: text(task.SelectedPreset) }
   const order = Array.isArray(snapshot?.taskOrder) ? snapshot.taskOrder.filter((item): item is string => typeof item === 'string') : []
   if (snapshot && order.length && order.length <= 250) {
     const checked = record(snapshot.taskChecked) ?? {}
