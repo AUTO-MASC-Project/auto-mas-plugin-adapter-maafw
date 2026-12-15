@@ -70,14 +70,14 @@ export function maaFieldsFor(adapter: string) {
     : field.source ? { ...field, source: field.source.replace(/^maafw\./u, `${adapter}.`) } : field)
 }
 
-export async function prepareMaa(input: Input, files?: PluginFiles, previous?: Input) {
+export async function prepareMaa(input: Input, files?: PluginFiles) {
   const projectPath = optionalText(input.projectPath)
   const controller = optionalText(input.controller) || undefined
   const resource = optionalText(input.resource) || undefined
   const preset = optionalText(input.preset) || undefined
   const tasks = textList(input.tasks)
   let taskQueue = readMaaTaskQueue(input.taskQueue)
-  const policy = { ...savedMaaPolicy(input), ...await prepareMaaUpdate(files, input, previous) }
+  const policy = { ...savedMaaPolicy(input), ...prepareMaaUpdate(input) }
   const raw = input.projectOptions
   const agentPython = optionalText(input.agentPython) || undefined
   const agentNodeRoot = optionalText(input.agentNodeRoot) || undefined
@@ -150,7 +150,7 @@ export function createMaaAdapter(files: PluginFiles): AdapterSpec {
   const runMaaProject: Adapter = async (script, config) => {
     const { runMaaSelected } = await import('./maa/native-runtime.ts')
     const saved = { ...script, ...script.adapterConfig as Input | undefined }
-    await updateBeforeRun(files, saved, config.log, config.signal)
+    await updateBeforeRun(saved, config)
     const input = applyMaaAccountSettings(maaRunInput(saved), script.accountConfig as Input ?? {})
     await runMaaSelected(activeMaaTaskQueue(input), config, files, maaRunScope(script, saved))
   }
@@ -158,7 +158,7 @@ export function createMaaAdapter(files: PluginFiles): AdapterSpec {
   return {
     id: 'maafw', title: 'MaaFramework', description: '通过官方 Node SDK 运行 ProjectInterface V2 项目。', group: '通用',
     isolation: { mode: 'copy' },
-    scriptFields: maaFields, scriptSections: maaScriptSections, accountFields: maaAccountFieldsWithSections('maafw'), accountSections: maaAccountSections, usesPlan: true, prepare: (input, previous) => prepareMaa(input, files, previous), run: runMaaProject,
+    scriptFields: maaFields, scriptSections: maaScriptSections, accountFields: maaAccountFieldsWithSections('maafw'), accountSections: maaAccountSections, usesPlan: true, prepare: input => prepareMaa(input, files), run: runMaaProject,
     ...maaRunHooks, observeLog: () => maaObserver(), fromLegacy: maaFromLegacy,
     prepareAccount: (script, input) => sealMaaAccount(files, script, input),
     hostedScriptFields: ['projectPath', 'controller', 'resource', 'preset'],

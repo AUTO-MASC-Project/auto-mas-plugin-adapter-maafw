@@ -86,18 +86,3 @@ export function redact(line: string, secrets: ReadonlySet<string>): string {
   return result
 }
 
-/** Seals one value (for example a Mirror Chyan CDK) and returns its opaque token. */
-export async function sealValue(files: PluginFiles, value: string): Promise<string> {
-  const { directory, vault: store } = await vault(files)
-  const id = randomUUID()
-  await writeFile(join(directory, `${id}.json`), JSON.stringify(await store.seal(id, value)), { flag: 'wx', mode: 0o600 })
-  return `${secretPrefix}${id}`
-}
-
-export async function revealValue(files: PluginFiles, token: unknown): Promise<string | undefined> {
-  if (!isSecretToken(token)) return undefined
-  const id = token.slice(secretPrefix.length)
-  const { directory, vault: store } = await vault(files)
-  const sealed = JSON.parse(await readFile(join(directory, `${id}.json`), 'utf8')) as EncryptedCredential
-  return store.reveal(id, sealed)
-}
