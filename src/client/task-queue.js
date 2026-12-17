@@ -267,7 +267,7 @@ export function mount(host, context) {
     if (!input) return
     const controller = new AbortController()
     request = controller
-    const id = `${adapter}.${inputs.scriptId ? 'account.' : ''}task-queue.catalog`
+    const id = `${adapter}.task-queue.catalog`
     fetch('/api/ui/v1/query', {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, input: inputs }),
       signal: controller.signal,

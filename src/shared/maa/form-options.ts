@@ -1,11 +1,14 @@
 import type { Context } from 'cordis'
+import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { text, ui } from '@auto-mas/plugin-sdk/server/features'
+import type { FieldOption } from '@auto-mas/plugin-sdk/server/fields'
+import type { OptionSourceSpec } from '@auto-mas/plugin-sdk/server/option-sources'
 import type { SchemaNode } from '@auto-mas/plugin-sdk/server/schema'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
 import { maaServices, type MaaProjectsService } from './auto-update.ts'
-import { inspectProject } from './project.ts'
+import { inspectProject, interfaceFiles } from './project.ts'
 
 type ChoiceKind = 'controllers' | 'resources' | 'tasks' | 'presets'
 type ProjectPreview = Awaited<ReturnType<typeof inspectProject>>
@@ -18,7 +21,7 @@ function selected(project: ProjectPreview, input: Input, allowWin32Only: boolean
   return { controllers, controller, resources, resource }
 }
 
-export async function maaChoices(input: Input, kind: ChoiceKind, allowWin32Only = false, supportsTask?: (entry: string) => boolean) {
+export async function maaChoices(input: Input, kind: ChoiceKind, allowWin32Only = false, supportsTask?: (entry: string) => boolean): Promise<FieldOption[]> {
   const project = await inspectProject(text(input, 'projectPath', '项目目录'))
   const { controllers, controller, resources, resource } = selected(project, input, allowWin32Only)
   if (kind === 'controllers') return controllers.map(item => ({ label: `${item.label} · ${item.type}`, value: item.name }))
@@ -77,53 +80,85 @@ export async function maaOptionSchema(input: Input, allowWin32Only = false): Pro
   return { type: 'object', dict }
 }
 
-export function registerMaaChoices(ctx: Context, id: string, supportsAccountTask?: (entry: string) => boolean) {
-  const kinds: ChoiceKind[] = ['controllers', 'resources', 'tasks', 'presets']
+type ReadOptions = (config: Input) => Promise<FieldOption[] | SchemaNode>
+
+function selection(config: Input, key: string) {
+  return typeof config[key] === 'string' ? config[key].trim() : ''
+}
+
+function isEmpty(value: unknown) {
+  return value === undefined || value === null || (typeof value === 'string' && !value.trim()) || (Array.isArray(value) && !value.length)
+}
+
+/** The files the project is read from; on errors only interface.json, so the read itself reports the problem. */
+async function watchedFiles(projectPath: string) {
+  if (!projectPath) return []
+  return interfaceFiles(projectPath).catch(() => [join(resolve(projectPath), 'interface.json')])
+}
+
+/**
+ * An option source read from the project's interface.json (docs/contracts/options.md §3.2). Script forms query by
+ * `projectPath`, account forms by `scriptId` with the account's controller and resource overlaid by the host.
+ */
+export function maaOptionSource(read: ReadOptions, spec: Partial<OptionSourceSpec> = {}): OptionSourceSpec {
+  return {
+    ...spec,
+    cache: {
+      key: context => JSON.stringify([resolve(selection(context.config, 'projectPath')), selection(context.config, 'controller'),
+        selection(context.config, 'resource')]),
+      watch: context => watchedFiles(selection(context.config, 'projectPath')),
+    },
+    resolve: context => read(context.config),
+  }
+}
+
+/**
+ * The option sources of a MaaFramework adapter, for AdapterSpec.optionSources. `supportsTask` limits the task lists to what
+ * the adapter can run unattended, as the task queue catalog does.
+ */
+export function maaOptionSources(id: string, supportsTask?: (entry: string) => boolean): Record<string, OptionSourceSpec> {
+  const win32Only = id === 'mss'
+  return {
+    ...Object.fromEntries((['controllers', 'resources', 'presets', 'tasks'] as const)
+      .map(kind => [`${id}.${kind}`, maaOptionSource(config => maaChoices(config, kind, win32Only, supportsTask))])),
+    [`${id}.options`]: maaOptionSource(config => maaOptionSchema(config, win32Only), { output: 'schema' }),
+  }
+}
+
+/** The task queue editor and its catalog query. */
+export function registerMaaTaskQueue(ctx: Context, id: string, supportsTask?: (entry: string) => boolean) {
   // The project manager plugin offers update-before-run through this service. Without it the step is skipped.
   const inject = ctx.inject as unknown as (names: string[], callback: (scope: Context) => void) => void
   inject.call(ctx, ['maafw.projects'], scope => {
     maaServices.projects = (scope as unknown as { get(name: string): unknown }).get('maafw.projects') as MaaProjectsService
     scope.on('dispose', () => { maaServices.projects = undefined })
   })
-  ctx.inject(['mas.ui'], scope => {
+  ctx.inject(['mas.ui', 'mas.scripts'], scope => {
     const registry = ui(scope)
+    const scripts = scope.get('mas.scripts') as ScriptManager
     registry.fieldEditor(scope, `${id}-task-queue`, {
       root: fileURLToPath(new URL('../../client/', import.meta.url)), entry: 'task-queue.js',
       access: { capability: 'workspace.manage' },
     })
-    registry.scope(scope, undefined, {
-      ...Object.fromEntries(kinds.map(kind => [`${id}.${kind}`, (input: Input) => maaChoices(input, kind, id === 'mss')])),
-      [`${id}.options`]: input => maaOptionSchema(input, id === 'mss'),
-    })
-    registry.scope(scope, undefined, {
-      [`${id}.task-queue.catalog`]: input => maaTaskCatalog(input, id === 'mss', supportsAccountTask),
-    }, {}, { capability: 'workspace.manage' })
-  })
-  ctx.inject(['mas.ui', 'mas.scripts'], scope => {
-    const scripts = scope.get('mas.scripts') as ScriptManager
-    const accountInput = (input: Input) => {
-      const script = scripts.get(text(input, 'scriptId', '托管 ID'))
-      if (!script || script.adapter !== id) throw new Error('未找到对应的 MaaFramework 托管')
-      const saved = { ...script, ...(script.adapterConfig as Input | undefined) }
-      return {
-        ...saved,
-        controller: typeof input.controller === 'string' && input.controller ? input.controller : saved.controller,
-        resource: typeof input.resource === 'string' && input.resource ? input.resource : saved.resource,
-        preset: typeof input.preset === 'string' && input.preset ? input.preset : saved.preset,
-      }
+    // Same resolution as OptionContext.config: the saved script configuration with the submitted non-empty values on top.
+    const catalogInput = (input: Input): Input => {
+      const overlay = Object.fromEntries(Object.entries(input).filter(([key, value]) => key !== 'scriptId' && key !== 'accountId' && !isEmpty(value)))
+      if (isEmpty(input.scriptId)) return overlay
+      const script = typeof input.scriptId === 'string' ? scripts.get(input.scriptId) : undefined
+      if (!script || script.adapter !== id) throw new Error('未找到对应托管')
+      return { ...script.adapterConfig as Input | undefined, ...overlay }
     }
-    ui(scope).scope(scope, undefined, {
-      ...Object.fromEntries(kinds.map(kind => [`${id}.account.${kind}`, (input: Input) => maaChoices(accountInput(input), kind, id === 'mss', supportsAccountTask)])),
-      [`${id}.account.options`]: input => maaOptionSchema(accountInput(input), id === 'mss'),
-      ...(id === 'mss' && { 'mss.account.tribulation-stages': input => maaTribulationStages(accountInput(input)) }),
-    })
-    ui(scope).scope(scope, undefined, {
-      [`${id}.account.task-queue.catalog`]: input => maaTaskCatalog(accountInput(input), id === 'mss', supportsAccountTask),
+    registry.scope(scope, undefined, {
+      [`${id}.task-queue.catalog`]: input => maaTaskCatalog(catalogInput(input), id === 'mss', supportsTask),
     }, {}, { capability: 'workspace.manage' })
   })
 }
 
-async function maaTribulationStages(input: Input) {
+/**
+ * The cases of MSS's own「悬赏试炼关卡」option, offered only when the bounty task can use it. mss registers it as
+ * `mss.tribulation-stages` with its `option.local-format` exception.
+ */
+export async function maaTribulationStages(input: Input): Promise<FieldOption[]> {
   const project = await inspectProject(text(input, 'projectPath', '项目目录'))
   const { controller, resource } = selected(project, input, true)
   if (!controller || !resource) return []

@@ -12,6 +12,7 @@ import { activeMaaTaskQueue, maaTaskQueueField, readMaaTaskQueue } from './maa/t
 import { maaFromLegacy, maaPolicyFields, maaRunDefaults, readMaaPolicy, savedMaaPolicy } from './maa/policy.ts'
 import { prepareMaaUpdate, updateBeforeRun, maaUpdateFields } from './maa/auto-update.ts'
 import { MaaRunReport, parseMaaTaskLog } from './maa/run-report.ts'
+import { maaOptionSources } from './maa/form-options.ts'
 import { passwordInputs, sealOptions, sealQueue } from './maa/secrets.ts'
 
 const projectSection = '项目与任务'
@@ -172,6 +173,7 @@ export function createMaaAdapter(files: PluginFiles): AdapterSpec {
     isolation: { mode: 'copy' },
     targets: { supports: [{ kind: 'emulator' }, { kind: 'pc' }, { kind: 'other' }], desktopSession: true, window: maaNeedsWindow },
     links: [{ label: '预览项目', href: '/plugins?plugin=maafw-projects' }],
+    optionSources: maaOptionSources('maafw'),
     scriptFields: maaFields, scriptSections: maaScriptSections, accountFields: maaAccountFieldsWithSections('maafw'), accountSections: maaAccountSections, usesPlan: true, prepare: input => prepareMaa(input, files), run: runMaaProject,
     ...maaRunHooks, observeLog: () => maaObserver(), fromLegacy: maaFromLegacy,
     prepareAccount: (script, input) => sealMaaAccount(files, script, input),

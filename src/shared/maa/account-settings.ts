@@ -4,7 +4,7 @@ import { maaTaskQueueField, readMaaTaskQueue } from './task-queue.ts'
 
 export function maaAccountFields(id: string): Field[] {
   const choice = (key: string, label: string, kind: Field['kind'], source: string, sourceInputs: string[] = []): Field => ({
-    key, label, kind, source: `${id}.account.${source}`, sourceBy: 'scriptId', sourceInputs,
+    key, label, kind, source: `${id}.${source}`, sourceBy: 'scriptId', sourceInputs,
   })
   const selection = ['controller', 'resource']
   return [
