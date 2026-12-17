@@ -1,6 +1,5 @@
 const adapter = new URL(import.meta.url).pathname.split('/').find(part => part.startsWith('builtin:field.'))
   ?.slice('builtin:field.'.length, -'-task-queue'.length)
-const weekdays = ['日', '一', '二', '三', '四', '五', '六']
 const own = (value, key) => value && Object.hasOwn(value, key) ? value[key] : undefined
 
 function node(tag, content) {
@@ -181,21 +180,6 @@ export function mount(host, context) {
         summary.textContent = title()
         if (entry.enabled === false) summary.append('（停用）')
       })
-      const days = node('div', '运行星期（不选或全选即每天） ')
-      for (const [day, title] of weekdays.entries()) {
-        const control = node('input')
-        control.type = 'checkbox'
-        control.checked = entry.weekdays?.includes(day) ?? false
-        control.addEventListener('change', () => {
-          const values = new Set(entry.weekdays)
-          if (control.checked) values.add(day)
-          else values.delete(day)
-          entry.weekdays = [...values].sort()
-          if (entry.weekdays.length === 7) delete entry.weekdays
-          save(false)
-        })
-        days.append(label(title, control), ' ')
-      }
       const move = step => {
         const target = index + step
         const item = queue.splice(index, 1)[0]
@@ -215,7 +199,7 @@ export function mount(host, context) {
         queue.splice(index, 1)
         save()
       })
-      details.append(label('启用', enabled), ' ', label('显示名', rename), ' ', up, ' ', down, ' ', copy, ' ', remove, days, renderOptions(entry, task))
+      details.append(label('启用', enabled), ' ', label('显示名', rename), ' ', up, ' ', down, ' ', copy, ' ', remove, renderOptions(entry, task))
       details.addEventListener('toggle', () => details.open ? opened.add(index) : opened.delete(index))
       details.open = opened.has(index)
       item.append(details)

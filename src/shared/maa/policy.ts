@@ -1,3 +1,4 @@
+import type { PlanBody, PlanSlot } from '@auto-mas/plugin-sdk/server/plans'
 import type { Field, Input } from '@auto-mas/plugin-sdk/server/ui'
 import type { MaaRunInput } from './project.ts'
 import { readPeriodTasks, type PeriodTasks } from './period.ts'
@@ -17,9 +18,9 @@ export function maaPolicyFields(adapter: string): Field[] {
   const tasks = (key: string, label: string, hint: string): Field => ({ key, label, kind: 'multiselect', source: `${adapter}.tasks`, sourceBy: 'projectPath',
     sourceInputs: ['controller', 'resource'], hint })
   return [
-    { key: 'taskTimeLimit', label: '单任务时限（分钟）', kind: 'number', default: defaultTaskLimit, min: 0, max: 9999, step: 1, hint: '0 表示不限。超时只停止当前任务并记为失败，再继续后续任务；首个任务超时则结束本轮。' },
+    { key: 'taskTimeLimit', label: '单任务时限（分钟）', kind: 'number', default: defaultTaskLimit, min: 0, max: 9999, step: 1, hint: '0 表示不限。某个任务卡住时到点只停它并记为失败，随后继续后面的任务；第一个任务超时则结束本轮。' },
     { key: 'taskTimeLimits', label: '按任务名覆盖时限（可选）', kind: 'textarea', hint: '每行一项，格式“任务名=分钟”。0 表示该任务不限时。' },
-    tasks('dailyOnceTasks', '每天只跑一次的任务（可选）', '这些任务正常完成后，当天（以北京时间 4 点为界）剩余时间跳过。完成记录按账号保存。'),
+    tasks('dailyOnceTasks', '每天只跑一次的任务（可选）', '这些任务正常完成后，当天（按游戏日换日）剩余时间跳过。完成记录按账号保存。'),
     tasks('weeklyOnceTasks', '每周只跑一次的任务（可选）', '正常完成后，本周剩余时间跳过。'),
     tasks('monthlyOnceTasks', '每月只跑一次的任务（可选）', '正常完成后，本月剩余时间跳过。'),
     { key: 'adbScreencapMethods', label: 'ADB 截图方式（可选）', kind: 'number', step: 1, hint: '留空沿用自动发现的设备设置。填写位掩码整数（原版默认 -57）可强制指定，例如雷电、MuMu 的增强截图。' },
@@ -142,32 +143,58 @@ export function maaFromLegacy(legacy: { config: Input }, scope: 'script' | 'acco
   })
 }
 
-function maaAccountFromLegacy(data: Input): Input {
-  const task = record(data.Task) ?? {}
-  const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined
-  const snapshot = record(parsed(task.TaskSnapshot))
-  const output: Input = { preset: text(task.SelectedPreset) }
+type LegacyQueue = { queue: MaaTaskQueueItem[]; days: number[][]; globals?: Record<string, unknown> }
+
+/** The original task snapshot: the instance queue, and the weekdays (0 = Sunday) each instance was limited to. */
+function legacyQueue(data: Input): LegacyQueue | undefined {
+  const snapshot = record(parsed(record(data.Task)?.TaskSnapshot))
   const order = Array.isArray(snapshot?.taskOrder) ? snapshot.taskOrder.filter((item): item is string => typeof item === 'string') : []
-  if (snapshot && order.length && order.length <= 250) {
-    const checked = record(snapshot.taskChecked) ?? {}
-    const taskOptions = record(snapshot.taskOptions) ?? {}
-    const schedules = record(snapshot.taskSchedules) ?? {}
-    const labels = record(snapshot.taskLabels) ?? {}
-    const copies = new Map<string, number>()
-    const queue: MaaTaskQueueItem[] = order.map(id => {
-      // Duplicate instances are named "<task>__MAS_DUP__<suffix>" in the original.
-      const name = id.split('__MAS_DUP__')[0]
-      copies.set(name, (copies.get(name) ?? 0) + 1)
-      const weekdays = record(schedules[id])?.weekdays
-      const days = Array.isArray(weekdays) ? [...new Set(weekdays.filter((day): day is number => Number.isInteger(day) && day >= 1 && day <= 7).map(day => day % 7))].sort() : []
-      const options = record(taskOptions[id])
-      const label = typeof labels[id] === 'string' ? (labels[id] as string).trim().slice(0, 40) : ''
-      return { name, enabled: checked[id] !== false, ...(days.length && days.length < 7 && { weekdays: days }),
-        ...(options && Object.keys(options).length && { options: options as MaaTaskQueueItem['options'] }), ...(label && { label }) }
-    })
-    output.taskQueue = JSON.stringify(queue)
-    const globals = record(snapshot.globalOptions)
-    if (globals && Object.keys(globals).length) output.projectOptions = JSON.stringify(globals)
+  if (!snapshot || !order.length || order.length > 250) return undefined
+  const checked = record(snapshot.taskChecked) ?? {}
+  const taskOptions = record(snapshot.taskOptions) ?? {}
+  const schedules = record(snapshot.taskSchedules) ?? {}
+  const labels = record(snapshot.taskLabels) ?? {}
+  const days: number[][] = []
+  const queue: MaaTaskQueueItem[] = order.map(id => {
+    // Duplicate instances are named "<task>__MAS_DUP__<suffix>" in the original, whose weekdays run 1 (Monday) … 7 (Sunday).
+    const name = id.split('__MAS_DUP__')[0]
+    const weekdays = record(schedules[id])?.weekdays
+    const own = Array.isArray(weekdays) ? [...new Set(weekdays.filter((day): day is number => Number.isInteger(day) && day >= 1 && day <= 7).map(day => day % 7))] : []
+    days.push(own.length && own.length < 7 ? own : [])
+    const options = record(taskOptions[id])
+    const label = typeof labels[id] === 'string' ? (labels[id] as string).trim().slice(0, 40) : ''
+    return { name, enabled: checked[id] !== false,
+      ...(options && Object.keys(options).length && { options: options as MaaTaskQueueItem['options'] }), ...(label && { label }) }
+  })
+  const globals = record(snapshot.globalOptions)
+  return { queue, days, ...(globals && Object.keys(globals).length && { globals }) }
+}
+
+function maaAccountFromLegacy(data: Input): Input {
+  const text = (value: unknown) => typeof value === 'string' && value.trim() ? value.trim() : undefined
+  const output: Input = { preset: text(record(data.Task)?.SelectedPreset) }
+  const legacy = legacyQueue(data)
+  if (legacy) {
+    output.taskQueue = JSON.stringify(legacy.queue)
+    if (legacy.globals) output.projectOptions = JSON.stringify(legacy.globals)
   }
   return present(output)
+}
+
+/**
+ * Original accounts limited queue instances to weekdays. That becomes a weekly plan whose days override the account's
+ * instance queue with the instances of that weekday (docs/contracts/plans.md §2.9); a day without enabled instances does not run.
+ */
+export function maaPlanFromLegacy(legacy: { config: Input }, scope: 'plan' | 'account'): PlanBody | undefined {
+  if (scope !== 'account') return undefined
+  const parsedQueue = legacyQueue(legacy.config)
+  if (!parsedQueue?.days.some(days => days.length)) return undefined
+  const { queue, days: limits } = parsedQueue
+  const days: Record<string, PlanSlot> = {}
+  for (let weekday = 0; weekday < 7; weekday++) {
+    const today = queue.filter((_, index) => !limits[index].length || limits[index].includes(weekday))
+    if (today.length === queue.length) continue
+    days[String(weekday)] = today.some(item => item.enabled !== false) ? { account: { taskQueue: JSON.stringify(today) } } : { run: false }
+  }
+  return { cycle: { kind: 'weekly' }, base: {}, days, dates: {}, description: '由原版任务实例的运行星期转换。' }
 }

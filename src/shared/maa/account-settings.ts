@@ -10,10 +10,10 @@ export function maaAccountFields(id: string): Field[] {
   return [
     choice('controller', '账号控制器覆盖', 'select', 'controllers'),
     { ...choice('resource', '账号资源覆盖', 'select', 'resources', ['controller']), hint: '留空时继承托管资源。切换控制器时请核对资源。' },
-    { ...choice('preset', '账号项目预设覆盖', 'select', 'presets', selection), hint: '未选账号任务队列时，账号预设优先于任务计划和托管队列。' },
-    { ...choice('tasks', '账号任务队列覆盖', 'multiselect', 'tasks', selection), hint: '留空时按账号预设、任务计划或托管设置执行。' },
+    { ...choice('preset', '账号项目预设覆盖', 'select', 'presets', selection), plannable: true, hint: '未选账号任务队列时，账号预设优先于托管队列。' },
+    { ...choice('tasks', '账号任务队列覆盖', 'multiselect', 'tasks', selection), plannable: true, hint: '留空时按账号预设或托管设置执行。' },
     maaTaskQueueField(id, true),
-    { ...choice('projectOptions', '账号 ProjectInterface 选项覆盖', 'json-object', 'options', selection), hint: '只覆盖已填写的值。专项账号字段优先于同名选项。' },
+    { ...choice('projectOptions', '账号 ProjectInterface 选项覆盖', 'json-object', 'options', selection), plannable: true, hint: '只覆盖已填写的值。专项账号字段优先于同名选项。' },
   ]
 }
 
