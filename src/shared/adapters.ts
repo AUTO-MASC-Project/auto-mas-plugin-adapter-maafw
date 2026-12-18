@@ -11,14 +11,12 @@ import { clockFromDayReset, dayResetField, type GameDay } from '@auto-mas/plugin
 import type { MaaRunInput } from './maa/project.ts'
 import { activeMaaTaskQueue, maaTaskQueueField, readMaaTaskQueue, staleWeekdayWarning } from './maa/task-queue.ts'
 import { maaFromLegacy, maaPlanFromLegacy, maaPolicyFields, maaRunDefaults, readMaaPolicy, savedMaaPolicy } from './maa/policy.ts'
-import { prepareMaaUpdate, updateBeforeRun, maaUpdateFields } from './maa/auto-update.ts'
 import { MaaRunReport, parseMaaTaskLog } from './maa/run-report.ts'
 import { maaOptionSources } from './maa/form-options.ts'
 import { passwordInputs, sealOptions, sealQueue } from './maa/secrets.ts'
 
 const projectSection = '项目与任务'
 const limitSection = '任务时限'
-const updateSection = '自动更新'
 const advancedSection = '高级设置'
 const accountOptionsSection = '项目选项覆盖'
 const inSection = (section: string, fields: Field[]): Field[] => fields.map(field => ({ ...field, section }))
@@ -26,30 +24,27 @@ const methodField = (field: Field) => /^(adb|win32)/u.test(field.key)
 
 export const maaFields: Field[] = [
   ...inSection(projectSection, [
-    { key: 'projectPath', label: '项目目录', kind: 'hostpath', directory: true, required: true, hint: '包含 interface.json 的 ProjectInterface V2 项目。' },
-    { key: 'controller', label: '控制器', kind: 'select', source: 'maafw.controllers', sourceBy: 'projectPath', hint: '留空时使用项目中首个可用控制器。' },
-    { key: 'resource', label: '资源', kind: 'select', source: 'maafw.resources', sourceBy: 'projectPath', sourceInputs: ['controller'], hint: '留空时使用控制器的首个可用资源。' },
-    { key: 'preset', plannable: true, label: '项目预设', kind: 'select', source: 'maafw.presets', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'], hint: '使用上游预设的任务顺序和任务选项。下方可自选任务队列。' },
-    { key: 'tasks', plannable: true, label: '任务队列', kind: 'multiselect', source: 'maafw.tasks', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'], hint: '留空时执行所选预设的任务，或项目默认勾选的任务。' },
+    { key: 'controller', label: '控制器', kind: 'select', source: 'maafw.controllers', sourceBy: 'installationId', hint: '留空时使用项目中首个可用控制器。' },
+    { key: 'resource', label: '资源', kind: 'select', source: 'maafw.resources', sourceBy: 'installationId', sourceInputs: ['controller'], hint: '留空时使用控制器的首个可用资源。' },
+    { key: 'preset', plannable: true, label: '项目预设', kind: 'select', source: 'maafw.presets', sourceBy: 'installationId', sourceInputs: ['controller', 'resource'], hint: '使用上游预设的任务顺序和任务选项。下方可自选任务队列。' },
+    { key: 'tasks', plannable: true, label: '任务队列', kind: 'multiselect', source: 'maafw.tasks', sourceBy: 'installationId', sourceInputs: ['controller', 'resource'], hint: '留空时执行所选预设的任务，或项目默认勾选的任务。' },
     maaTaskQueueField('maafw'),
-    { key: 'projectOptions', plannable: true, label: 'ProjectInterface 选项', kind: 'json-object', source: 'maafw.options', sourceBy: 'projectPath', sourceInputs: ['controller', 'resource'] },
+    { key: 'projectOptions', plannable: true, label: 'ProjectInterface 选项', kind: 'json-object', source: 'maafw.options', sourceBy: 'installationId', sourceInputs: ['controller', 'resource'] },
   ]),
   ...inSection(limitSection, [dayResetField(), ...maaPolicyFields('maafw').filter(field => !methodField(field))]),
   ...inSection(advancedSection, [
-    { key: 'agentPython', label: 'Agent Python（可选）', kind: 'hostpath', hint: '留空使用默认 Python，或选择项目管理中准备的独立环境解释器。' },
-    { key: 'agentNodeRoot', label: 'Node Agent 环境（可选）', kind: 'hostpath', directory: true, hint: '选择项目管理返回的环境目录。更新项目代码或 npm 锁文件后需重新准备。' },
+    { key: 'agentPython', label: 'Agent Python（可选）', kind: 'hostpath', hint: '留空使用默认 Python，或在「脚本程序」页为项目准备 Python Agent 环境后选择其解释器。' },
+    { key: 'agentNodeRoot', label: 'Node Agent 环境（可选）', kind: 'hostpath', directory: true, hint: '选择在「脚本程序」页准备的 Node Agent 环境目录。更新项目或 npm 锁文件后需重新准备。' },
     { key: 'nativePython', label: '原生运行器 Python（可选）', kind: 'hostpath', hint: '需装有与项目库同版本的 maafw 绑定。与下一项都留空时使用随包 Node SDK。' },
-    { key: 'nativeLibraries', label: '项目原生库目录（可选）', kind: 'hostpath', directory: true, hint: '与上面的解释器一并设置。可在项目管理检查绑定与原生库版本。' },
+    { key: 'nativeLibraries', label: '项目原生库目录（可选）', kind: 'hostpath', directory: true, hint: '与上面的解释器一并设置。可在「MaaFramework 项目」插件页检查绑定与原生库版本。' },
   ]),
   ...inSection(advancedSection, maaPolicyFields('maafw').filter(methodField)),
-  ...inSection(updateSection, maaUpdateFields()),
 ]
 
 export const maaScriptSections: FormSection[] = [
   { title: projectSection, description: '要运行的项目、控制器、资源、任务和项目选项。' },
   { title: limitSection, description: '换日时间、单任务超时，以及按天、周、月只跑一次的任务。', collapsed: true },
   { title: advancedSection, description: 'Agent 运行环境、原生运行器以及截图和输入方式，通常无需修改。', collapsed: true },
-  { title: updateSection, description: '运行前更新项目管理插件托管的项目副本。', collapsed: true },
 ]
 
 /** Account overrides: selections stay in「专项配置」, project options get their own section. */
@@ -65,14 +60,16 @@ export function maaFieldsFor(adapter: string) {
     : field.source ? { ...field, source: field.source.replace(/^maafw\./u, `${adapter}.`) } : field)
 }
 
-export async function prepareMaa(input: Input, files?: PluginFiles) {
-  const projectPath = optionalText(input.projectPath)
+/** `installation` is the script program the host passes to `prepare`; the project folder is never stored in the configuration. */
+export async function prepareMaa(input: Input, files?: PluginFiles, installation?: { path: string }) {
+  const projectPath = installation?.path
+  if (!projectPath) throw new Error('请选择 MaaFramework 项目（在「脚本程序」页登记）')
   const controller = optionalText(input.controller) || undefined
   const resource = optionalText(input.resource) || undefined
   const preset = optionalText(input.preset) || undefined
   const tasks = textList(input.tasks)
   let taskQueue = readMaaTaskQueue(input.taskQueue)
-  const policy = { ...savedMaaPolicy(input), ...prepareMaaUpdate(input) }
+  const policy = savedMaaPolicy(input)
   const raw = input.projectOptions
   const agentPython = optionalText(input.agentPython) || undefined
   const agentNodeRoot = optionalText(input.agentNodeRoot) || undefined
@@ -96,7 +93,7 @@ export async function prepareMaa(input: Input, files?: PluginFiles) {
     planRun(await loadProject(projectPath), { projectPath, controller, resource, preset, taskQueue, tasks: tasks.length ? tasks : undefined, options: projectOptions })
   }
   const dayReset = optionalText(input.dayReset) || undefined
-  return { ...policy, dayReset, projectPath, controller, resource, preset, tasks, taskQueue: taskQueue && JSON.stringify(taskQueue), projectOptions, agentPython, agentNodeRoot, nativePython, nativeLibraries }
+  return { ...policy, dayReset, controller, resource, preset, tasks, taskQueue: taskQueue && JSON.stringify(taskQueue), projectOptions, agentPython, agentNodeRoot, nativePython, nativeLibraries }
 }
 
 export function maaRunInput(config: Input): MaaRunInput {
@@ -114,8 +111,8 @@ export function maaRunInput(config: Input): MaaRunInput {
 }
 
 /** Seals password inputs in an account's own options and queue. Needs the script's project to know which inputs are passwords. */
-export async function sealMaaAccount(files: PluginFiles, script: { adapterConfig?: unknown; projectPath?: string }, input: Input): Promise<Input> {
-  const projectPath = optionalText((script.adapterConfig as Input | undefined)?.projectPath ?? script.projectPath)
+export async function sealMaaAccount(files: PluginFiles, script: { installation?: { path: string } }, input: Input): Promise<Input> {
+  const projectPath = optionalText(script.installation?.path)
   if (!projectPath || (input.projectOptions === undefined && input.taskQueue === undefined)) return input
   const passwords = passwordInputs((await (await import('./maa/project.ts')).inspectProject(projectPath)).options)
   if (!passwords.size) return input
@@ -153,7 +150,7 @@ const record = (value: unknown): Input => value && typeof value === 'object' && 
 /** A pc game launched by the host must show its window first when the run uses a Win32 controller. */
 export async function maaNeedsWindow(script: Readonly<Script>): Promise<boolean> {
   const saved = record(script.adapterConfig)
-  const projectPath = optionalText(saved.projectPath)
+  const projectPath = optionalText(script.installation?.path)
   if (!projectPath) return false
   const { loadProject, supportsController } = await import('./maa/project.ts')
   const project = await loadProject(projectPath)
@@ -165,8 +162,7 @@ export async function maaNeedsWindow(script: Readonly<Script>): Promise<boolean>
 export function createMaaAdapter(files: PluginFiles): AdapterSpec {
   const runMaaProject: Adapter = async (script, config) => {
     const { runMaaSelected } = await import('./maa/native-runtime.ts')
-    const saved = { ...script, ...script.adapterConfig as Input | undefined }
-    await updateBeforeRun(saved, config)
+    const saved = { ...script, ...script.adapterConfig as Input | undefined, projectPath: script.installation?.path }
     const input = { ...applyMaaAccountSettings(maaRunInput(saved), script.accountConfig as Input ?? {}), ...maaTargetInput(config.target) }
     const stale = staleWeekdayWarning(record(script.adapterConfig).taskQueue, record(script.accountConfig).taskQueue)
     if (stale) config.log(stale)
@@ -176,15 +172,16 @@ export function createMaaAdapter(files: PluginFiles): AdapterSpec {
   return {
     id: 'maafw', title: 'MaaFramework', description: '通过官方 Node SDK 运行 ProjectInterface V2 项目。', group: '通用',
     isolation: { mode: 'copy' },
+    installation: { kinds: ['maafw-project'], required: true },
     targets: { supports: [{ kind: 'emulator' }, { kind: 'pc' }, { kind: 'other' }], desktopSession: true, window: maaNeedsWindow },
-    links: [{ label: '预览项目', href: '/plugins?plugin=maafw-projects' }],
+    links: [{ label: '脚本程序', href: '/installations' }],
     optionSources: maaOptionSources('maafw'),
-    scriptFields: maaFields, scriptSections: maaScriptSections, accountFields: maaAccountFieldsWithSections('maafw'), accountSections: maaAccountSections, prepare: input => prepareMaa(input, files), run: runMaaProject,
+    scriptFields: maaFields, scriptSections: maaScriptSections, accountFields: maaAccountFieldsWithSections('maafw'), accountSections: maaAccountSections, prepare: (input, _previous, context) => prepareMaa(input, files, context?.installation), run: runMaaProject,
     ...maaRunHooks, observeLog: () => maaObserver(), fromLegacy: maaFromLegacy,
     gameClock: ({ script }) => clockFromDayReset(script.dayReset),
     plans: { fromLegacy: maaPlanFromLegacy },
     prepareAccount: (script, input) => sealMaaAccount(files, script, input),
-    hostedScriptFields: ['projectPath', 'controller', 'resource', 'preset'],
+    hostedScriptFields: ['controller', 'resource', 'preset'],
     exceptions: [{
       kind: 'ui.editor', summary: '任务实例队列由插件自带的编辑器编辑',
       reason: '同一任务可以重复添加，每一项各有启用状态、显示名和 ProjectInterface 选项，宿主的声明式字段表达不了这种嵌套列表。',
@@ -192,7 +189,7 @@ export function createMaaAdapter(files: PluginFiles): AdapterSpec {
     }],
     async validateAccount(script, account) {
       if (!Object.keys(account).length) return
-      const input = applyMaaAccountSettings(maaRunInput(script), account)
+      const input = applyMaaAccountSettings(maaRunInput({ ...script.adapterConfig as Input | undefined, projectPath: script.installation?.path }), account)
       const { loadProject, planRun } = await import('./maa/project.ts')
       planRun(await loadProject(input.projectPath), input)
     },

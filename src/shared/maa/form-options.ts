@@ -3,11 +3,10 @@ import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { text, ui } from '@auto-mas/plugin-sdk/server/features'
 import type { FieldOption } from '@auto-mas/plugin-sdk/server/fields'
-import type { OptionSourceSpec } from '@auto-mas/plugin-sdk/server/option-sources'
+import type { OptionContext, OptionSourceSpec } from '@auto-mas/plugin-sdk/server/option-sources'
 import type { SchemaNode } from '@auto-mas/plugin-sdk/server/schema'
 import type { ScriptManager } from '@auto-mas/plugin-sdk/server/script-manager'
 import type { Input } from '@auto-mas/plugin-sdk/server/ui'
-import { maaServices, type MaaProjectsService } from './auto-update.ts'
 import { inspectProject, interfaceFiles } from './project.ts'
 
 type ChoiceKind = 'controllers' | 'resources' | 'tasks' | 'presets'
@@ -22,7 +21,7 @@ function selected(project: ProjectPreview, input: Input, allowWin32Only: boolean
 }
 
 export async function maaChoices(input: Input, kind: ChoiceKind, allowWin32Only = false, supportsTask?: (entry: string) => boolean): Promise<FieldOption[]> {
-  const project = await inspectProject(text(input, 'projectPath', '项目目录'))
+  const project = await inspectProject(text(input, 'projectPath', '脚本程序（MaaFramework 项目）'))
   const { controllers, controller, resources, resource } = selected(project, input, allowWin32Only)
   if (kind === 'controllers') return controllers.map(item => ({ label: `${item.label} · ${item.type}`, value: item.name }))
   if (kind === 'resources') return resources.map(item => ({ label: item.label, value: item.name }))
@@ -39,7 +38,7 @@ function applicable(item: { controllers?: string[]; resources?: string[] }, cont
 }
 
 export async function maaTaskCatalog(input: Input, allowWin32Only: boolean, supportsTask?: (entry: string) => boolean) {
-  const project = await inspectProject(text(input, 'projectPath', '项目目录'))
+  const project = await inspectProject(text(input, 'projectPath', '脚本程序（MaaFramework 项目）'))
   const { controller, resource } = selected(project, input, allowWin32Only)
   if (!controller || !resource) return { tasks: [], options: [], presets: [] }
   const allowed = (item: { controllers?: string[]; resources?: string[] }) => applicable(item, controller.name, resource.name)
@@ -55,7 +54,7 @@ export async function maaTaskCatalog(input: Input, allowWin32Only: boolean, supp
 }
 
 export async function maaOptionSchema(input: Input, allowWin32Only = false): Promise<SchemaNode> {
-  const project = await inspectProject(text(input, 'projectPath', '项目目录'))
+  const project = await inspectProject(text(input, 'projectPath', '脚本程序（MaaFramework 项目）'))
   const { controller, resource } = selected(project, input, allowWin32Only)
   const dict: Record<string, SchemaNode> = Object.create(null)
   for (const option of project.options) {
@@ -96,19 +95,26 @@ async function watchedFiles(projectPath: string) {
   return interfaceFiles(projectPath).catch(() => [join(resolve(projectPath), 'interface.json')])
 }
 
+/** The configuration an option source reads: the effective script configuration plus the selected project's folder. */
+function projectConfig(context: OptionContext): Input {
+  return { ...context.config, projectPath: context.installation?.path ?? '' }
+}
+
 /**
  * An option source read from the project's interface.json (docs/contracts/options.md §3.2). Script forms query by
- * `projectPath`, account forms by `scriptId` with the account's controller and resource overlaid by the host.
+ * `installationId` (the script program), account forms by `scriptId` with the account's controller and resource overlaid by the host.
  */
 export function maaOptionSource(read: ReadOptions, spec: Partial<OptionSourceSpec> = {}): OptionSourceSpec {
   return {
     ...spec,
     cache: {
-      key: context => JSON.stringify([resolve(selection(context.config, 'projectPath')), selection(context.config, 'controller'),
-        selection(context.config, 'resource')]),
-      watch: context => watchedFiles(selection(context.config, 'projectPath')),
+      key: context => {
+        const config = projectConfig(context)
+        return JSON.stringify([config.projectPath ? resolve(String(config.projectPath)) : '', selection(config, 'controller'), selection(config, 'resource')])
+      },
+      watch: context => watchedFiles(selection(projectConfig(context), 'projectPath')),
     },
-    resolve: context => read(context.config),
+    resolve: context => read(projectConfig(context)),
   }
 }
 
@@ -127,12 +133,6 @@ export function maaOptionSources(id: string, supportsTask?: (entry: string) => b
 
 /** The task queue editor and its catalog query. */
 export function registerMaaTaskQueue(ctx: Context, id: string, supportsTask?: (entry: string) => boolean) {
-  // The project manager plugin offers update-before-run through this service. Without it the step is skipped.
-  const inject = ctx.inject as unknown as (names: string[], callback: (scope: Context) => void) => void
-  inject.call(ctx, ['maafw.projects'], scope => {
-    maaServices.projects = (scope as unknown as { get(name: string): unknown }).get('maafw.projects') as MaaProjectsService
-    scope.on('dispose', () => { maaServices.projects = undefined })
-  })
   ctx.inject(['mas.ui', 'mas.scripts'], scope => {
     const registry = ui(scope)
     const scripts = scope.get('mas.scripts') as ScriptManager
@@ -140,13 +140,15 @@ export function registerMaaTaskQueue(ctx: Context, id: string, supportsTask?: (e
       root: fileURLToPath(new URL('../../client/', import.meta.url)), entry: 'task-queue.js',
       access: { capability: 'workspace.manage' },
     })
-    // Same resolution as OptionContext.config: the saved script configuration with the submitted non-empty values on top.
+    // Same resolution as OptionContext: the saved script configuration with the submitted non-empty values on top, and
+    // the folder of the submitted or saved script program.
     const catalogInput = (input: Input): Input => {
       const overlay = Object.fromEntries(Object.entries(input).filter(([key, value]) => key !== 'scriptId' && key !== 'accountId' && !isEmpty(value)))
-      if (isEmpty(input.scriptId)) return overlay
-      const script = typeof input.scriptId === 'string' ? scripts.get(input.scriptId) : undefined
-      if (!script || script.adapter !== id) throw new Error('未找到对应托管')
-      return { ...script.adapterConfig as Input | undefined, ...overlay }
+      const script = isEmpty(input.scriptId) ? undefined : typeof input.scriptId === 'string' ? scripts.get(input.scriptId) : undefined
+      if (!isEmpty(input.scriptId) && (!script || script.adapter !== id)) throw new Error('未找到对应托管')
+      const installationId = typeof overlay.installationId === 'string' ? overlay.installationId : script?.installationId
+      const projectPath = installationId ? scripts.installation(installationId)?.path ?? '' : ''
+      return { ...script?.adapterConfig as Input | undefined, ...overlay, projectPath }
     }
     registry.scope(scope, undefined, {
       [`${id}.task-queue.catalog`]: input => maaTaskCatalog(catalogInput(input), id === 'mss', supportsTask),
@@ -159,7 +161,7 @@ export function registerMaaTaskQueue(ctx: Context, id: string, supportsTask?: (e
  * `mss.tribulation-stages` with its `option.local-format` exception.
  */
 export async function maaTribulationStages(input: Input): Promise<FieldOption[]> {
-  const project = await inspectProject(text(input, 'projectPath', '项目目录'))
+  const project = await inspectProject(text(input, 'projectPath', '脚本程序（MaaFramework 项目）'))
   const { controller, resource } = selected(project, input, true)
   if (!controller || !resource) return []
   const applicable = (item: { controllers?: string[]; resources?: string[] }) =>

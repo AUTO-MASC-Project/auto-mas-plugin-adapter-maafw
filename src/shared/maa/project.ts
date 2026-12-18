@@ -3,7 +3,7 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { getNodeValue, parseTree, printParseErrorCode } from 'jsonc-parser';
 import type { ParseError } from 'jsonc-parser';
 import { hotkeyPlaceholders, hotkeyValues, resolveHotkey } from './hotkey.ts';
-import { managedProjectManifest, managedRevisionPath, readManagedProject, withinProject } from './managed-project-path.ts';
+import { withinProject } from './path-scope.ts';
 import { isSecretToken } from './secrets.ts';
 import type { MaaTaskQueueItem } from './task-queue.ts';
 
@@ -246,15 +246,11 @@ async function scanCases(directory: string, key: string, option: Option, warn: W
   return found.sort().map(name => ({ name, label: name }));
 }
 
-/** The interface.json of `input`: a project folder, a managed copy's current revision or the interface file itself. */
-async function locateInterface(input: string, options: ReadOptions): Promise<string> {
+/** The interface.json of `input`: a project folder or the interface file itself. */
+async function locateInterface(input: string): Promise<string> {
   if (!input.trim()) throw new Error('A MaaFramework project directory or interface file is required.');
   const providedPath = resolve(input);
-  const directoryInput = (await stat(providedPath)).isDirectory();
-  const managed = directoryInput && !options.confined ? await readManagedProject(providedPath) : undefined;
-  return directoryInput
-    ? join(managed ? await managedRevisionPath(providedPath, managed.current) : providedPath, 'interface.json')
-    : providedPath;
+  return (await stat(providedPath)).isDirectory() ? join(providedPath, 'interface.json') : providedPath;
 }
 
 /** The main interface document and the fragments it imports, with the canonical path of each file read. */
@@ -293,21 +289,16 @@ function translationFile(directory: string, main: JsonObject) {
   return language ? { language, path: projectPath(directory, String(languages[language])) } : undefined;
 }
 
-/**
- * The files loadProject reads for `input`: a managed copy's record, interface.json, its imports and the translation file.
- * Option source caches watch them.
- */
+/** The files loadProject reads for `input`: interface.json, its imports and the translation file. Option source caches watch them. */
 export async function interfaceFiles(input: string): Promise<string[]> {
-  const providedPath = resolve(input);
-  const record = await stat(providedPath).then((info) => info.isDirectory(), () => false) ? [join(providedPath, managedProjectManifest)] : [];
-  const path = await locateInterface(input, {});
+  const path = await locateInterface(input);
   const { main, files } = await readInterfaces(path);
   const translation = translationFile(dirname(path), main);
-  return [...record, ...files, ...(translation ? [translation.path] : [])];
+  return [...files, ...(translation ? [translation.path] : [])];
 }
 
 export async function loadProject(input: string, options: ReadOptions = {}): Promise<Project> {
-  const path = await locateInterface(input, options);
+  const path = await locateInterface(input);
   const directory = dirname(path);
   const root = options.confined ? await realpath(directory) : undefined;
   const { main, fragments } = await readInterfaces(path, root);

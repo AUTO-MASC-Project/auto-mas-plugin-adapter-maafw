@@ -4,7 +4,7 @@
     "type": "git",
     "url": "git+https://github.com/AUTO-MASC-Project/auto-mas-plugin-adapter-maafw.git"
   },
-  "version": "0.2.7",
+  "version": "0.3.0",
   "license": "AGPL-3.0-only",
   "type": "module",
   "main": "./dist/index.js",
@@ -43,15 +43,15 @@
       "cordis": "4.0.0-rc.13",
       "jsonc-parser": "~3.3.1",
       "schemastery": "~3.18.0",
-      "@auto-mas/plugin-sdk": "~0.1.6"
+      "@auto-mas/plugin-sdk": "~0.1.8"
     },
     "optionalHostDependencies": [
       "@maaxyz/maa-node"
     ]
   },
   "peerDependencies": {
-    "@auto-mas/plugin-sdk": "~0.1.6",
-    "@auto-mas/runtime": "^0.11.6"
+    "@auto-mas/plugin-sdk": "~0.1.8",
+    "@auto-mas/runtime": "^0.11.8"
   },
   "optionalDependencies": {
     "@maaxyz/maa-node": "5.16.1"

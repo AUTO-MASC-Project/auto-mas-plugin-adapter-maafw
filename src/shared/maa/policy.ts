@@ -15,7 +15,7 @@ const methodOptions = (names: string[]) => [{ label: '沿用项目声明', value
 
 /** Fields beyond the project, controller and queue ones. `tasks` are the options of the task catalog. */
 export function maaPolicyFields(adapter: string): Field[] {
-  const tasks = (key: string, label: string, hint: string): Field => ({ key, label, kind: 'multiselect', source: `${adapter}.tasks`, sourceBy: 'projectPath',
+  const tasks = (key: string, label: string, hint: string): Field => ({ key, label, kind: 'multiselect', source: `${adapter}.tasks`, sourceBy: 'installationId',
     sourceInputs: ['controller', 'resource'], hint })
   return [
     { key: 'taskTimeLimit', label: '单任务时限（分钟）', kind: 'number', default: defaultTaskLimit, min: 0, max: 9999, step: 1, hint: '0 表示不限。某个任务卡住时到点只停它并记为失败，随后继续后面的任务；第一个任务超时则结束本轮。' },

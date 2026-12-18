@@ -12,7 +12,7 @@ export type MaaTaskQueueItem = {
 export function maaTaskQueueField(id: string, account = false): Field {
   return {
     key: 'taskQueue', label: account ? '账号任务实例队列（可选）' : '任务实例队列（可选）',
-    kind: 'textarea', editor: `${id}-task-queue`, sourceInputs: [account ? 'scriptId' : 'projectPath', 'controller', 'resource', 'preset'], plannable: true,
+    kind: 'textarea', editor: `${id}-task-queue`, sourceInputs: [account ? 'scriptId' : 'installationId', 'controller', 'resource', 'preset'], plannable: true,
     hint: '可重复添加任务并分别设置选项。按天换用不同的队列请使用计划表。留空沿用普通任务队列或项目预设。',
   }
 }
