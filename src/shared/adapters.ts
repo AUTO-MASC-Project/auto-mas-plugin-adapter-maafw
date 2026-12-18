@@ -174,7 +174,7 @@ export function createMaaAdapter(files: PluginFiles): AdapterSpec {
     isolation: { mode: 'copy' },
     installation: { kinds: ['maafw-project'], required: true },
     targets: { supports: [{ kind: 'emulator' }, { kind: 'pc' }, { kind: 'other' }], desktopSession: true, window: maaNeedsWindow },
-    links: [{ label: '脚本程序', href: '/installations' }],
+    links: [{ label: '脚本程序', href: '/environment?tab=installations' }],
     optionSources: maaOptionSources('maafw'),
     scriptFields: maaFields, scriptSections: maaScriptSections, accountFields: maaAccountFieldsWithSections('maafw'), accountSections: maaAccountSections, prepare: (input, _previous, context) => prepareMaa(input, files, context?.installation), run: runMaaProject,
     ...maaRunHooks, observeLog: () => maaObserver(), fromLegacy: maaFromLegacy,
