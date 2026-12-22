@@ -138,21 +138,27 @@ export function registerMaaTaskQueue(ctx: Context, id: string, supportsTask?: (e
     const scripts = scope.get('mas.scripts') as ScriptManager
     registry.fieldEditor(scope, `${id}-task-queue`, {
       root: fileURLToPath(new URL('../../client/', import.meta.url)), entry: 'task-queue.js',
-      access: { capability: 'workspace.manage' },
     })
     // Same resolution as OptionContext: the saved script configuration with the submitted non-empty values on top, and
     // the folder of the submitted or saved script program.
-    const catalogInput = (input: Input): Input => {
+    const catalogInput = (input: Input, level: number): Input => {
       const overlay = Object.fromEntries(Object.entries(input).filter(([key, value]) => key !== 'scriptId' && key !== 'accountId' && !isEmpty(value)))
       const script = isEmpty(input.scriptId) ? undefined : typeof input.scriptId === 'string' ? scripts.get(input.scriptId) : undefined
       if (!isEmpty(input.scriptId) && (!script || script.adapter !== id)) throw new Error('未找到对应托管')
       const installationId = typeof overlay.installationId === 'string' ? overlay.installationId : script?.installationId
       const projectPath = installationId ? scripts.installation(installationId)?.path ?? '' : ''
-      return { ...script?.adapterConfig as Input | undefined, ...overlay, projectPath }
+      const account = typeof input.accountId === 'string' ? scripts.getAccount(input.accountId) : undefined
+      const own = account && account.scriptId === script?.id ? account.accountConfig as Input | undefined : undefined
+      // The controller and resource are not on the form of an account owner, so the saved ones apply.
+      const saved = level < 3 ? Object.fromEntries(['controller', 'resource'].filter(key => !isEmpty(own?.[key])).map(key => [key, own![key]])) : {}
+      return { ...script?.adapterConfig as Input | undefined, ...overlay, ...saved, projectPath }
     }
     registry.scope(scope, undefined, {
-      [`${id}.task-queue.catalog`]: input => maaTaskCatalog(catalogInput(input), id === 'mss', supportsTask),
-    }, {}, { capability: 'workspace.manage' })
+      [`${id}.task-queue.catalog`]: (input, actor) => maaTaskCatalog(catalogInput(input, actor?.level ?? 1), id === 'mss', supportsTask),
+    }, {}, {
+      // Account owners read the catalog of the script their account belongs to; naming a script program takes an operator.
+      queries: { [`${id}.task-queue.catalog`]: input => isEmpty(input.installationId) && !isEmpty(input.accountId) ? 2 : 3 },
+    })
   })
 }
 

@@ -232,7 +232,7 @@ export function mount(host, context) {
   const opened = new Set()
   function update(next) {
     context = next
-    const inputs = next.inputs ?? (next.scriptId ? { scriptId: next.scriptId } : {})
+    const inputs = { ...next.inputs ?? (next.scriptId ? { scriptId: next.scriptId } : {}), ...next.accountId && { accountId: next.accountId } }
     const input = inputs.scriptId || inputs.installationId ? JSON.stringify(inputs) : ''
     if (next.modelValue !== serialized) {
       serialized = next.modelValue

@@ -42,8 +42,8 @@ export const maaFields: Field[] = [
 ]
 
 export const maaScriptSections: FormSection[] = [
-  { title: projectSection, description: '要运行的项目、控制器、资源、任务和项目选项。' },
-  { title: limitSection, description: '换日时间、单任务超时，以及按天、周、月只跑一次的任务。', collapsed: true },
+  { title: projectSection, level: 3, description: '要运行的项目、控制器、资源、任务和项目选项。' },
+  { title: limitSection, level: 3, description: '换日时间、单任务超时，以及按天、周、月只跑一次的任务。', collapsed: true },
   { title: advancedSection, description: 'Agent 运行环境、原生运行器以及截图和输入方式，通常无需修改。', collapsed: true },
 ]
 
@@ -181,7 +181,6 @@ export function createMaaAdapter(files: PluginFiles): AdapterSpec {
     gameClock: ({ script }) => clockFromDayReset(script.dayReset),
     plans: { fromLegacy: maaPlanFromLegacy },
     prepareAccount: (script, input) => sealMaaAccount(files, script, input),
-    hostedScriptFields: ['controller', 'resource', 'preset'],
     exceptions: [{
       kind: 'ui.editor', summary: '任务实例队列由插件自带的编辑器编辑',
       reason: '同一任务可以重复添加，每一项各有启用状态、显示名和 ProjectInterface 选项，宿主的声明式字段表达不了这种嵌套列表。',
